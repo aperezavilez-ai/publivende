@@ -75,13 +75,15 @@ const reviewSchema = z.object({
 });
 
 function reviewByRules(post: DbPost, user: DbUser, candidates: DbHubChannel[]) {
-  // [UNIFICACIÓN DE NICHOS — 2026-11-26] El nicho del impulso es el id
-  // canónico de market_niches: manda el giro del negocio y, si no clasifica,
-  // el nicho inferido del texto del post (antes se guardaba texto libre y un
-  // post de llantas jamás casaba con el mapa de automotriz).
+  // [UNIFICACIÓN DE NICHOS — 2026-11-26; ORDEN CORREGIDO 2026-11-28] El nicho
+  // del impulso es el id canónico de market_niches y manda el CONTENIDO del
+  // post (inferido de su texto); el giro registrado del negocio es solo el
+  // respaldo cuando el texto no clasifica. Antes mandaba la industria de la
+  // cuenta: cualquier post de otro giro heredaba el nicho del negocio
+  // registrado aunque su contenido fuera de otra cosa.
   const inferred = inferNichoFromText(post.copy);
   const fromIndustria = user.industria ? normalizeIndustria(user.industria) : "general";
-  const nicho = fromIndustria !== "general" ? fromIndustria : inferred;
+  const nicho = inferred !== "general" ? inferred : fromIndustria;
   const media = mediaTypeOf(post);
   let score = 50;
   if (media !== "texto") score += 15;

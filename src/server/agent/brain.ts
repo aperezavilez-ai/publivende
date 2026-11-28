@@ -3,6 +3,13 @@ import { getMeaiKey, getMeaiModel } from "../config";
 import { getDb, schema } from "../db";
 import { eq, or, ilike } from "drizzle-orm";
 import type { Red } from "@/lib/mock/types";
+import {
+  inferNichoFromText,
+  inferNichoFromPageName,
+  NICHO_CATALOG,
+  normalizeNichoText,
+  type NichoKey,
+} from "@/services/import/inferNiche";
 
 let client: OpenAI | null = null;
 
@@ -65,30 +72,42 @@ export async function queryBrainBank(input: {
   const db = getDb();
   const allNiches = await db.select().from(schema.marketNiches).where(eq(schema.marketNiches.activo, true));
 
-  const textToScan = `${input.pageName ?? ""} ${input.text} ${input.ciudad ?? ""}`.toLowerCase();
-
-  // Calcular score de coincidencia semántica por palabras clave
-  let bestNiche = allNiches[0];
-  let maxScore = -1;
-
-  for (const n of allNiches) {
-    let score = 0;
-    const kws = Array.isArray(n.keywords) ? (n.keywords as string[]) : [];
-    for (const kw of kws) {
-      if (textToScan.includes(kw.toLowerCase())) {
-        score += 2;
-      }
-    }
-    if (textToScan.includes(n.id.toLowerCase())) score += 5;
-    if (textToScan.includes(n.nombre.toLowerCase())) score += 5;
-
-    if (score > maxScore) {
-      maxScore = score;
-      bestNiche = n;
+  // [CORRECCIÓN DE RAÍZ — 2026-11-28] La clasificación usa el clasificador
+  // canónico (inferNichoFromText) sobre el TEXTO del post y el nombre de la
+  // página. Antes había un clasificador propio con includes() crudo y, peor,
+  // executeBrainAgent le pasaba su input con el campo «copy» mientras esta
+  // función lee «text»: el texto NUNCA llegaba, todo puntuaba 0 y ganaba la
+  // primera fila de la tabla (automotriz) con afinidad 80 — un post de
+  // tatuajes salía clasificado «Automotriz, Llantas y Mecánica» con gancho
+  // de llantas. Sin señal en el texto, el respaldo es comercio_general
+  // (la intención que el comentario original declaraba y el código no hacía).
+  let winner = inferNichoFromText(input.text, input.pageName ?? "");
+  let fromPageName = false;
+  if (winner === "general") {
+    // El nombre de la página pegado (rockmybodytattoostudio) no forma
+    // palabras para el clasificador: respaldo por subcadena en el nombre.
+    const byPage = inferNichoFromPageName(input.pageName ?? "");
+    if (byPage !== "general") {
+      winner = byPage;
+      fromPageName = true;
     }
   }
+  const winnerId: NichoKey = winner === "general" ? "comercio_general" : winner;
 
-  // Si no hubo coincidencia alta, tomar comercio_general o el mejor evaluado
+  // Aciertos del nicho ganador, solo para la afinidad mostrada (misma fórmula).
+  const catalogEntry = NICHO_CATALOG.find((n) => n.id === winnerId);
+  const paddedScan = ` ${normalizeNichoText(`${input.pageName ?? ""} ${input.text} ${input.ciudad ?? ""}`)} `;
+  let hits = 0;
+  for (const kw of catalogEntry?.keywords ?? []) {
+    if (paddedScan.includes(` ${normalizeNichoText(kw)}`)) hits++;
+  }
+  if (fromPageName && hits === 0) hits = 1;
+  const maxScore = hits * 2;
+
+  const bestNiche =
+    allNiches.find((n) => n.id === winnerId) ??
+    allNiches.find((n) => n.id === "comercio_general") ??
+    allNiches[0];
   const nicheId = bestNiche?.id || "comercio_general";
 
   // Buscar comunidades asociadas a este nicho en el banco
@@ -128,7 +147,13 @@ export async function executeBrainAgent(input: {
   estado?: string;
   alcanceNivel?: string;
 }): Promise<BrainAgentOutput> {
-  const bankResult = await queryBrainBank(input);
+  const bankResult = await queryBrainBank({
+    text: input.copy,
+    pageName: input.pageName,
+    ciudad: input.ciudad,
+    estado: input.estado,
+    alcanceNivel: input.alcanceNivel,
+  });
   const niche = bankResult.niche;
 
   const communitiesSummary = bankResult.communities.map((c) => ({

@@ -194,6 +194,24 @@ export function inferNichoFromText(...texts: string[]): NichoKey {
   return best.id;
 }
 
+/**
+ * Respaldo por nombre de página: los nombres pegados (rockmybodytattoostudio)
+ * no forman palabras para inferNichoFromText, así que ahí la keyword vale
+ * como subcadena del nombre normalizado y sin espacios. Devuelve el primer
+ * nicho del catálogo con alguna keyword presente, o «general».
+ */
+export function inferNichoFromPageName(pageName: string): NichoKey {
+  if (!pageName) return "general";
+  const glued = normalizeNichoText(pageName).replace(/ /g, "");
+  if (!glued) return "general";
+  for (const entry of NICHO_CATALOG) {
+    if (entry.keywords.some((kw) => glued.includes(normalizeNichoText(kw).replace(/ /g, "")))) {
+      return entry.id;
+    }
+  }
+  return "general";
+}
+
 /** Mapea el giro/industria en texto libre del usuario a la taxonomía canónica. */
 export function normalizeIndustria(industria: string): NichoKey {
   if (!industria) return "general";
