@@ -1034,14 +1034,6 @@ export async function buildWeek(opts: {
   } else if (mediaTipo === "imagen") {
     nota = "Con imagen sale en Facebook e Instagram. Si tienes el video, entra también a TikTok y YouTube.";
   }
-  if (
-    fuente.tipo === "link" &&
-    !fuente.video &&
-    (fuente.mediaTipo === "video" || /\/(reel|reels|share\/v)\b/i.test(fuente.url ?? ""))
-  ) {
-    nota =
-      "Ojo: este link es un video, pero en la captación solo llegó su portada. Así saldría como FOTO en Facebook e Instagram y NO saldría en TikTok ni YouTube. Vuelve a pegar el link para captar el video real.";
-  }
   if (!slots.length) {
     nota = "Esta semana ya no tiene días disponibles por delante; mueve el contenido a la siguiente semana.";
   }

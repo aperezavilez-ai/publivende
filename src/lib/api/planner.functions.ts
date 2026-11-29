@@ -287,18 +287,10 @@ export const publishNowFn = createServerFn({ method: "POST" })
         }
       }
       const fuente = data.fuente as PlanFuente;
-      // [VIDEO REAL O NADA — 2026-11-29] Si el link es un video y en
-      // la captacion solo llego su portada, publicar seria mentir:
-      // saldria como foto en FB/IG y TikTok/YouTube quedarian fuera
-      // en silencio (paso dos veces en vivo). Se detiene y se dice.
-      const urlEsVideo = /\/(reel|reels|videos|share\/v)\b/i.test(fuente.url ?? "");
-      if (fuente.tipo === "link" && !fuente.video && (fuente.mediaTipo === "video" || urlEsVideo)) {
-        return {
-          ok: false as const,
-          error:
-            "Este link es un VIDEO, pero en la captación solo llegó su portada (foto): no lo voy a publicar como foto ni dejar fuera TikTok y YouTube. Vuelve a pegar el link del Reel (en Facebook: Compartir → Copiar enlace) para captar el video real; si Facebook sigue sin entregarlo, publica el video primero en la Página de Publivende y pega ese link.",
-        };
-      }
+      // [MODELO LINK — 2026-11-29] Sin compuerta de video: la difusion
+      // lleva el LINK (portada + texto + link a la publicacion original);
+      // el video se ve en la pagina del cliente, donde vive. Bloquear la
+      // publicacion por no tener el archivo contradecia el modelo.
       const prep = await preparePublishNow({
         user,
         fuente,

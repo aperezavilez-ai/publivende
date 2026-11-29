@@ -150,6 +150,7 @@ export async function publishForUser(input: PublishForUserInput): Promise<Publis
       copyPorRed: input.post.copy_por_red,
       mediaUrl: publicMediaUrl || input.post.media_url,
       mediaType: input.post.tipo,
+      linkUrl: input.post.source_url,
       trackingSlug,
       nichoLabel: input.post.nicho_label,
       canalesDistribucion: input.post.canales_distribucion,

@@ -160,6 +160,27 @@ async function publishFacebookFeed(input: PublishToNetworkInput): Promise<Publis
   const postUrl = isLocal ? "" : trackingUrl(input);
   const caption = postUrl && !input.copy.includes(postUrl) ? `${input.copy}\n\n${postUrl}` : input.copy;
 
+  // [MODELO LINK — 2026-11-29] Si el post difunde un link y no hay video
+  // propio, Facebook publica el LINK como tarjeta nativa (message +
+  // link): se ve la portada y el titulo del original y el clic abre la
+  // publicacion en su pagina, igual que compartir un link por WhatsApp.
+  // Si Meta lo rechaza y hay portada, se cae a la foto con el link en el
+  // texto (la rama de abajo).
+  if (input.linkUrl && input.mediaType !== "video") {
+    const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}/feed`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: caption, link: input.linkUrl, access_token: input.accessToken }),
+    });
+    const json = (await res.json()) as { id?: string; error?: { message?: string } };
+    if (res.ok && json.id) {
+      return { red: "facebook", surface: "feed_link", channel_name: "Feed de página", external_id: json.id, ok: true };
+    }
+    if (!input.mediaUrl?.startsWith("http")) {
+      return { red: "facebook", surface: "feed_link", ok: false, error: json.error?.message ?? `HTTP ${res.status}` };
+    }
+  }
+
   if (input.mediaUrl?.startsWith("http") && input.mediaType === "video") {
     const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}/videos`, {
       method: "POST",

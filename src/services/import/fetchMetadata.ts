@@ -164,6 +164,11 @@ export async function fetchMetadataFromLink(
           url: graph.finalUrl,
           originalCaption: graph.caption,
           mediaUrl: graph.imageUrl,
+          // [MODELO LINK — 2026-11-29] mediaType describe el medio que SI
+          // se capturo, no el formato del post original: si solo llego la
+          // portada de un Reel, lo capturado es una IMAGEN y el video vive
+          // en el link (la difusion lleva el link, como en WhatsApp).
+          mediaType: "imagen",
           fetchedFromLink: true,
           needsManualInput: false,
           pageName: graph.pageName ?? resolvedPageName,
@@ -277,7 +282,11 @@ export async function fetchMetadataFromLink(
       ...base(),
       originalCaption: caption || previewDescription || (resolvedPageName ? `Contenido de ${resolvedPageName}` : ""),
       mediaUrl: video || image,
-      mediaType: video ? "video" : isVideo ? "video" : "imagen",
+      // [MODELO LINK — 2026-11-29] Sin og:video no hay archivo: en
+      // Facebook lo capturado es la portada (imagen) y el video vive en
+      // el link; etiquetarlo "video" era la mentira que vestia una foto
+      // con un reproductor negro.
+      mediaType: video ? "video" : isVideo && platform !== "facebook" ? "video" : "imagen",
       coverUrl: video ? image : undefined,
       fetchedFromLink: useful,
       needsManualInput: !hasAll,

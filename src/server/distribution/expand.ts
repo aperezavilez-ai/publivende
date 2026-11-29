@@ -16,6 +16,10 @@ export interface ExpandDistributionInput {
   copyPorRed?: Partial<Record<Red, string>>;
   mediaUrl: string;
   mediaType: "imagen" | "video" | "texto";
+  /** [MODELO LINK — 2026-11-29] Link a la publicacion original que se
+   * difunde (post.source_url): viaja en cada post oficial y en Facebook
+   * se publica como tarjeta de link nativa. */
+  linkUrl?: string;
   trackingSlug: string;
   nicho?: NichoKey;
   nichoLabel?: string;
@@ -76,6 +80,7 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
           copy,
           mediaUrl: publicMedia || input.mediaUrl,
           mediaType: input.mediaType === "video" ? "video" : "imagen",
+          linkUrl: input.linkUrl,
           trackingSlug: input.trackingSlug,
           appUrl,
         });
@@ -118,6 +123,7 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
             copy,
             mediaUrl: publicMedia || input.mediaUrl,
             mediaType: input.mediaType === "video" ? "video" : "imagen",
+            linkUrl: input.linkUrl,
             trackingSlug: input.trackingSlug,
             appUrl,
           });
@@ -150,6 +156,7 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
         copy,
         mediaUrl: publicMedia || input.mediaUrl,
         mediaType: input.mediaType === "video" ? "video" : "imagen",
+        linkUrl: input.linkUrl,
         trackingSlug: input.trackingSlug,
         appUrl,
       });
