@@ -176,6 +176,7 @@ export interface ChatIntent {
   quitar: boolean;
   nivel?: NivelAlcance;
   libre: boolean;
+  publicarAhora: boolean;
 }
 
 /** Intención del mensaje del chat, determinista (sin IA). Pura. */
@@ -195,6 +196,9 @@ export function parseChatIntent(texto: string): ChatIntent {
     quitar: /\bquita\b|\bborra\b|\belimina\b|\bvacia\b|\bcancela\b/.test(t),
     nivel,
     libre: /\bpropon\w*\b|\blibre\b|\btu elige|\btu decide|\blo que quieras\b|\bsorprendeme\b/.test(t),
+    publicarAhora:
+      /\b(publica|comparte|compartir|publicar|difunde|difundir|sube|subir)\w*\b[^.]*\b(ya|ahora|de una vez|en este momento)\b/.test(t) ||
+      /\b(publicalo|compartelo|difundelo|subelo)\b/.test(t),
   };
 }
 
@@ -618,6 +622,88 @@ function limpiarTema(mensaje: string, url?: string): string {
   return t.replace(/\s+/g, " ").trim();
 }
 
+/**
+ * [CABINA IA — 2026-11-29] La IA SIEMPRE informa al usuario de qué le
+ * alcanza con su plan: cuántas compartidas le quedan, cuánto usa el plan
+ * en armado, y si no alcanza, la invitación a recargar o cambiar de plan.
+ */
+export async function lineaCuota(user: DbUser, draft: PlanDraft, casa: boolean): Promise<string> {
+  if (casa) return "Modo casa: las publicaciones de la casa no consumen cuota.";
+  const quota = await boostQuota(user);
+  const plan = user.plan ?? "free";
+  const totalPlan = draft.semanas.reduce((acc, w) => acc + w.slots.length, 0);
+  if (quota.limite === null) {
+    return `Tu plan ${plan} no tiene límite de compartidas: publica tranquilo.`;
+  }
+  const restantes = Math.max(0, quota.limite - quota.usados);
+  if (totalPlan > restantes) {
+    return (
+      `Ojo con tu saldo: tu plan ${plan} tiene ${restantes} compartida(s) disponible(s) y el plan lleva ${totalPlan} posts — ` +
+      `te alcanza para los primeros ${restantes}. Para el mes completo, recarga saldo o cámbiate de plan en «Mi Plan & Saldo».`
+    );
+  }
+  if (totalPlan > 0) {
+    return `Con tu plan ${plan} te quedan ${restantes} compartidas y el plan usa ${totalPlan}: te alcanza completo y te sobran ${restantes - totalPlan}.`;
+  }
+  return `Con tu plan ${plan} tienes ${restantes} compartida(s) disponible(s): dime qué difundimos.`;
+}
+
+/**
+ * [CABINA IA — 2026-11-29] Prepara una publicación inmediata desde el
+ * chat («publícalo ya»): mismo generador de textos y mismas redes por
+ * tipo de medio que usa el plan semanal — una sola maquinaria.
+ */
+export async function preparePublishNow(opts: {
+  user: DbUser;
+  fuente: PlanFuente;
+  casa: boolean;
+  tzOffsetMin: number;
+  now: Date;
+  nichoDefecto: NichoKey;
+}): Promise<{
+  copy: string;
+  redes: Red[];
+  nicho: NichoKey;
+  mediaTipo: "imagen" | "video" | "texto";
+  semana: number;
+  copyFuente: "ia" | "reglas";
+}> {
+  const { fuente, casa, now, tzOffsetMin } = opts;
+  const channels = await getPlannerChannels();
+  let nicho: NichoKey;
+  if (fuente.tipo === "link") {
+    nicho = inferNichoFromText(`${fuente.titulo ?? ""} ${fuente.texto ?? ""}`);
+  } else if (fuente.tipo === "tema") {
+    const inferred = inferNichoFromText(fuente.tema ?? "");
+    nicho = inferred !== "general" ? inferred : opts.nichoDefecto;
+  } else {
+    nicho = opts.nichoDefecto;
+  }
+  const mediaTipo: "imagen" | "video" | "texto" =
+    fuente.tipo === "link" ? (fuente.mediaTipo ?? "texto") : fuente.imagen ? "imagen" : "texto";
+  const redes = redesForMedia(mediaTipo, channels);
+  const cuentaPrincipal = channels.find((c) => c.red === redes[0])?.nombre ?? "PubliVende";
+  const built = await buildCopy({
+    fuente,
+    nicho,
+    fecha: now,
+    indice: 0,
+    cuenta: cuentaPrincipal,
+    redPrincipal: redes[0] ?? "facebook",
+    casa,
+  });
+  const ranges = weekRanges(now, tzOffsetMin);
+  const idx = ranges.findIndex((r) => now >= r.inicio && now <= r.fin);
+  return {
+    copy: built.copy,
+    redes,
+    nicho,
+    mediaTipo,
+    semana: idx >= 0 ? idx + 1 : 1,
+    copyFuente: built.fuente,
+  };
+}
+
 export async function applyChatMessage(opts: {
   user: DbUser;
   draft: PlanDraft;
@@ -629,7 +715,7 @@ export async function applyChatMessage(opts: {
   aprendizaje: Aprendizaje;
   channels: PlannerChannel[];
   nichoDefecto: NichoKey;
-}): Promise<{ respuesta: string; draft: PlanDraft }> {
+}): Promise<{ respuesta: string; draft: PlanDraft; publicarAhora?: PlanFuente }> {
   const { user, mensaje, tzOffsetMin, now, casa, aprendizaje, channels, nichoDefecto } = opts;
   const draft: PlanDraft = JSON.parse(JSON.stringify(opts.draft)) as PlanDraft;
   if (!draft.semanas?.length) Object.assign(draft, emptyDraft());
@@ -641,7 +727,36 @@ export async function applyChatMessage(opts: {
     w.fuente = null;
     w.slots = [];
     w.nota = undefined;
-    return { respuesta: `Listo, la semana ${intent.semana} quedó vacía. ¿Qué ponemos ahí?`, draft };
+    const cuotaTxt = await lineaCuota(user, draft, casa);
+    return {
+      respuesta: `Listo, la semana ${intent.semana} quedó vacía. ¿Qué ponemos ahí? ${cuotaTxt}`,
+      draft,
+    };
+  }
+
+  if (intent.publicarAhora) {
+    let fuenteYa: PlanFuente | null = null;
+    if (opts.fuenteImportada) fuenteYa = opts.fuenteImportada;
+    else if (intent.url) fuenteYa = { tipo: "link", url: intent.url, mediaTipo: "texto" };
+    else {
+      const previa = [...draft.semanas]
+        .filter((w) => w.fuente)
+        .sort((a, b) => b.semana - a.semana)[0];
+      if (previa?.fuente) fuenteYa = { ...previa.fuente };
+    }
+    if (!fuenteYa) {
+      const cuotaTxt = await lineaCuota(user, draft, casa);
+      return {
+        respuesta: `Claro que lo publico ya — pero todavía no tengo qué publicar. Pégame el link de tu publicación y lo saco de inmediato. ${cuotaTxt}`,
+        draft,
+      };
+    }
+    return {
+      respuesta:
+        "Perfecto: lo publico ahora mismo en las cuentas oficiales de PubliVende. Dame un momento…",
+      draft,
+      publicarAhora: fuenteYa,
+    };
   }
 
   // Fuente del mensaje
@@ -663,9 +778,10 @@ export async function applyChatMessage(opts: {
     intent.semana ?? draft.semanas.find((w) => !w.fuente)?.semana ?? undefined;
 
   if (!fuente || !semanaObjetivo) {
+    const cuotaTxt = await lineaCuota(user, draft, casa);
     return {
       respuesta:
-        "Pégame un link y dime la semana («este link lo quiero la semana 1»), o dime un tema («la semana 2 quiero hablar de…»), o pídeme «propón la semana 3» y la armo yo.",
+        `Para armar tus publicaciones necesito tu material: pégame el link de tu publicación (o dime el tema) y a qué semana va — o dime «publícalo ya» y sale de inmediato. ${cuotaTxt}`,
       draft,
     };
   }

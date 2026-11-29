@@ -4,7 +4,8 @@ import { isProductionMode } from "@/server/config";
 import { verifySessionToken } from "@/server/auth/crypto";
 import { findUserById } from "@/server/auth/users";
 import type { DbUser } from "@/server/db/schema";
-import { boostQuota } from "@/server/red/boost";
+import { boostQuota, createBoostRequest } from "@/server/red/boost";
+import { publishForUser } from "@/server/publish/service";
 import { inferNichoFromText } from "@/services/import/inferNiche";
 import {
   applyChatMessage,
@@ -13,6 +14,8 @@ import {
   emptyDraft,
   getPlannerChannels,
   listPlannedPosts,
+  nicheNombre,
+  preparePublishNow,
   programPlan,
   weekRanges,
   type PlanDraft,
@@ -137,7 +140,87 @@ export const planChatFn = createServerFn({ method: "POST" })
         channels,
         nichoDefecto: nichoDefectoDe(user),
       });
-      return { ok: true as const, respuesta: result.respuesta, draft: result.draft };
+      return {
+        ok: true as const,
+        respuesta: result.respuesta,
+        draft: result.draft,
+        publicarAhora: result.publicarAhora ?? null,
+      };
+    } catch (err) {
+      return { ok: false as const, error: errorMessage(err) };
+    }
+  });
+
+/**
+ * [CABINA IA — 2026-11-29] Publicación inmediata pedida en el chat
+ * («publícalo ya»): la IA preparó la fuente; aquí se cobra la cuota
+ * (boost_request, la misma contabilidad del plan), se publica en las
+ * cuentas oficiales y el post queda registrado en el plan del mes.
+ */
+export const publishNowFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    z.object({
+      token: z.string(),
+      fuente: fuenteSchema,
+      tzOffsetMin: z.number(),
+      casa: z.boolean(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    if (!isProductionMode()) return { ok: false as const, error: "Requiere modo producción" };
+    try {
+      const user = await requireUser(data.token);
+      if (data.casa && !user.isAdmin) throw new Error("El modo casa es solo para administradores");
+      if (!data.casa) {
+        const quota = await boostQuota(user);
+        if (quota.limite !== null && quota.usados >= quota.limite) {
+          throw new Error(
+            "Ya usaste todas las compartidas de tu plan. Recarga saldo o cámbiate de plan en «Mi Plan & Saldo» para seguir publicando.",
+          );
+        }
+      }
+      const fuente = data.fuente as PlanFuente;
+      const prep = await preparePublishNow({
+        user,
+        fuente,
+        casa: data.casa,
+        tzOffsetMin: data.tzOffsetMin,
+        now: new Date(),
+        nichoDefecto: nichoDefectoDe(user),
+      });
+      const res = await publishForUser({
+        userId: user.id,
+        post: {
+          tipo: prep.mediaTipo,
+          media_url: fuente.video ?? fuente.imagen ?? "",
+          copy: prep.copy,
+          redes: prep.redes,
+          source_url: fuente.url,
+          nicho_label: nicheNombre(prep.nicho),
+          schedule_meta: {
+            plan: {
+              semana: prep.semana,
+              casa: data.casa,
+              nicho: prep.nicho,
+              nivel: "nacional",
+              fuente_tipo: fuente.tipo,
+              fuente_url: fuente.url,
+              fuente: prep.copyFuente,
+              alcance_min: 0,
+              alcance_max: 0,
+              generado_at: new Date().toISOString(),
+            },
+          },
+        },
+      });
+      if (!res.ok) return { ok: false as const, error: res.error ?? "No se pudo publicar" };
+      const postId = (res as { post?: { id: string } }).post?.id;
+      if (!data.casa) {
+        if (!postId) throw new Error("El post se guardó sin id");
+        await createBoostRequest(user.id, postId);
+      }
+      const programados = await listPlannedPosts(user.id);
+      return { ok: true as const, postId: postId ?? null, redes: prep.redes, programados };
     } catch (err) {
       return { ok: false as const, error: errorMessage(err) };
     }
