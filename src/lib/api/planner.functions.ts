@@ -10,6 +10,7 @@ import { boostQuota, createBoostRequest } from "@/server/red/boost";
 import { publishForUser } from "@/server/publish/service";
 import { inferNichoFromText } from "@/services/import/inferNiche";
 import {
+  aplicarNivel,
   applyChatMessage,
   bestSchedule,
   cancelPlannedPost,
@@ -70,6 +71,7 @@ const weekSchema = z.object({
   comunidades: z.number(),
   slots: z.array(slotSchema),
   nota: z.string().optional(),
+  redesElegidas: z.array(z.string()).optional(),
 });
 
 const draftSchema = z.object({ semanas: z.array(weekSchema) });
@@ -105,6 +107,31 @@ export const getPlanPanelFn = createServerFn({ method: "POST" })
           fin: r.fin.toISOString(),
         })),
       };
+    } catch (err) {
+      return { ok: false as const, error: errorMessage(err) };
+    }
+  });
+
+export const setNivelFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    z.object({
+      token: z.string(),
+      draft: draftSchema,
+      nivel: z.enum(["local", "estatal", "nacional", "global"]),
+      casa: z.boolean(),
+    }),
+  )
+  .handler(async ({ data }) => {
+    if (!isProductionMode()) return { ok: false as const, error: "Requiere modo producción" };
+    try {
+      const user = await requireUser(data.token);
+      if (data.casa && !user.isAdmin) throw new Error("El modo casa es solo para administradores");
+      const draft = await aplicarNivel({
+        user,
+        draft: (data.draft as PlanDraft) ?? emptyDraft(),
+        nivel: data.nivel,
+      });
+      return { ok: true as const, draft };
     } catch (err) {
       return { ok: false as const, error: errorMessage(err) };
     }

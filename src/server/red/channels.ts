@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { encryptSecret, decryptSecretLenient } from "@/server/crypto/vault";
 
 import { getDb, schema } from "@/server/db";
@@ -66,6 +66,50 @@ export async function listHubChannels(): Promise<DbHubChannel[]> {
     accessToken: r.accessToken ? decryptSecretLenient(r.accessToken) : r.accessToken,
     refreshToken: r.refreshToken ? decryptSecretLenient(r.refreshToken) : r.refreshToken,
   }));
+}
+
+/**
+ * [REGISTRO UNICO — 2026-11-29] Las cuentas oficiales conectadas por
+ * OAuth viven en oauthAccounts (del administrador que las conecto),
+ * mientras el hub guarda las suyas en hubChannels: dos registros que
+ * se desincronizaban (TikTok/YouTube conectados y la Cabina diciendo
+ * «sin conectar» hasta correr una sincronizacion manual). Esto expone
+ * las cuentas oficiales OAuth para que Cabina y publicador lean LA
+ * MISMA verdad que Conectar redes, sin clics intermedios.
+ */
+export interface OfficialOAuthChannel {
+  red: Red;
+  nombre: string;
+  userId: string;
+}
+
+export async function listOfficialOAuthChannels(): Promise<OfficialOAuthChannel[]> {
+  const db = getDb();
+  const admins = await db
+    .select({ id: schema.users.id })
+    .from(schema.users)
+    .where(eq(schema.users.isAdmin, true));
+  if (!admins.length) return [];
+  const rows = await db
+    .select()
+    .from(schema.oauthAccounts)
+    .where(
+      and(
+        inArray(
+          schema.oauthAccounts.userId,
+          admins.map((a) => a.id),
+        ),
+        eq(schema.oauthAccounts.estadoConexion, "conectada"),
+      ),
+    );
+  const seen = new Set<string>();
+  const out: OfficialOAuthChannel[] = [];
+  for (const r of rows) {
+    if (seen.has(r.red) || !r.accessToken) continue;
+    seen.add(r.red);
+    out.push({ red: r.red, nombre: r.nombreCuenta, userId: r.userId });
+  }
+  return out;
 }
 
 export async function updateHubChannel(id: string, patch: { nichos?: string[]; activo?: boolean }) {

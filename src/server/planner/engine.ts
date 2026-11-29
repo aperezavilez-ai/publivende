@@ -2,7 +2,7 @@ import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import type { DbUser } from "@/server/db/schema";
 import { isRealAIEnabled } from "@/server/config";
-import { listHubChannels } from "@/server/red/channels";
+import { listHubChannels, listOfficialOAuthChannels } from "@/server/red/channels";
 import { publishForUser } from "@/server/publish/service";
 import { generateDifusionPostOpenAI, generateHubPostOpenAI, generatePostImageOpenAI } from "@/server/ai/openai";
 import { ensurePublicMediaUrl, stageDataUrlMedia } from "@/server/publish/host-media";
@@ -61,6 +61,7 @@ export interface PlanSlot {
 }
 
 export interface PlanWeek {
+  redesElegidas?: Red[];
   semana: number;
   fuente: PlanFuente | null;
   nicho: NichoKey;
@@ -179,6 +180,29 @@ export interface ChatIntent {
   libre: boolean;
   publicarAhora: boolean;
   hoy: boolean;
+  redesSolo?: Red[];
+  redesFuera?: Red[];
+}
+
+/** Redes nombradas en el mensaje: «solo en facebook e instagram», «sin tiktok». */
+export function redesDeTexto(t: string): { redesSolo?: Red[]; redesFuera?: Red[] } {
+  const menciones: Red[] = [];
+  if (/\bfacebook\b/.test(t)) menciones.push("facebook");
+  if (/\binstagram\b/.test(t)) menciones.push("instagram");
+  if (/\btik\s?tok\b/.test(t)) menciones.push("tiktok");
+  if (/\byoutube\b|\bgoogle\b/.test(t)) menciones.push("youtube");
+  const fuera: Red[] = [];
+  for (const m of menciones) {
+    const nombre = m === "youtube" ? "(youtube|google)" : m === "tiktok" ? "tik\\s?tok" : m;
+    if (new RegExp(`\\b(sin|fuera|quita|no en)\\s+(de\\s+)?${nombre}\\b`).test(t)) fuera.push(m);
+  }
+  const solo = /\bsolo\b|\bsolamente\b|\bnada mas\b/.test(t)
+    ? menciones.filter((m) => !fuera.includes(m))
+    : undefined;
+  return {
+    ...(solo && solo.length ? { redesSolo: solo } : {}),
+    ...(fuera.length ? { redesFuera: fuera } : {}),
+  };
 }
 
 /** Intención del mensaje del chat, determinista (sin IA). Pura. */
@@ -202,6 +226,7 @@ export function parseChatIntent(texto: string): ChatIntent {
       /\b(publica|comparte|compartir|publicar|difunde|difundir|sube|subir)\w*\b[^.]*\b(ya|ahora|de una vez|en este momento)\b/.test(t) ||
       /\b(publicalo|compartelo|difundelo|subelo)\b/.test(t),
     hoy: /\bhoy\b/.test(t),
+    ...redesDeTexto(t),
   };
 }
 
@@ -368,6 +393,14 @@ export async function getPlannerChannels(): Promise<PlannerChannel[]> {
     if (seen.has(c.red)) continue;
     seen.add(c.red);
     out.push({ red: c.red as Red, nombre: c.nombre });
+  }
+  // [REGISTRO UNICO] Lo que el hub no tenga, se lee de las cuentas
+  // oficiales OAuth (la misma verdad que muestra Conectar redes).
+  const oficiales = await listOfficialOAuthChannels().catch(() => []);
+  for (const o of oficiales) {
+    if (seen.has(o.red)) continue;
+    seen.add(o.red);
+    out.push({ red: o.red, nombre: o.nombre });
   }
   return out;
 }
@@ -684,6 +717,7 @@ export async function buildWeek(opts: {
   casa: boolean;
   userId?: string;
   instanteUnico?: Date;
+  redesElegidas?: Red[];
 }): Promise<PlanWeek> {
   const { semana, nivel, now, tzOffsetMin, channels, aprendizaje, casa } = opts;
   let fuente = opts.fuente;
@@ -717,7 +751,13 @@ export async function buildWeek(opts: {
       : fuente.imagen
         ? "imagen"
         : "texto";
-  const redes = redesForMedia(mediaTipo, channels);
+  let redes = redesForMedia(mediaTipo, channels);
+  // [SELECCION DE REDES] El usuario manda: si eligio redes, la semana
+  // sale solo en esas (de las que el medio y la conexion permiten).
+  if (opts.redesElegidas?.length) {
+    const filtradas = redes.filter((r) => opts.redesElegidas!.includes(r));
+    if (filtradas.length) redes = filtradas;
+  }
   const alcance = await reachFor(nicho, nivel, opts.ciudad, opts.estado);
 
   const ranges = weekRanges(now, tzOffsetMin);
@@ -758,6 +798,7 @@ export async function buildWeek(opts: {
   return {
     semana,
     fuente,
+    redesElegidas: opts.redesElegidas,
     nicho,
     nivel,
     alcanceMin: alcance.min,
@@ -879,6 +920,32 @@ export async function preparePublishNow(opts: {
   };
 }
 
+/**
+ * [NIVEL DE ALCANCE — 2026-11-29] El selector de nivel (local, estatal,
+ * nacional, global) que la Cabina manual tenia y la Cabina IA perdio.
+ * Aplicarlo recalcula el alcance REAL de cada semana con el banco de
+ * comunidades de ese nivel y deja el nivel puesto en todo el plan:
+ * es el que programPlan usa al publicar. No regenera textos ni mueve
+ * fechas: el nivel marca alcance, no contenido.
+ */
+export async function aplicarNivel(opts: {
+  user: DbUser;
+  draft: PlanDraft;
+  nivel: NivelAlcance;
+}): Promise<PlanDraft> {
+  const draft: PlanDraft = JSON.parse(JSON.stringify(opts.draft)) as PlanDraft;
+  for (const w of draft.semanas) {
+    w.nivel = opts.nivel;
+    if (w.fuente) {
+      const r = await reachFor(w.nicho, opts.nivel, opts.user.ciudad ?? "", "");
+      w.alcanceMin = r.min;
+      w.alcanceMax = r.max;
+      w.comunidades = r.comunidades;
+    }
+  }
+  return draft;
+}
+
 export async function applyChatMessage(opts: {
   user: DbUser;
   draft: PlanDraft;
@@ -935,6 +1002,19 @@ export async function applyChatMessage(opts: {
         "Perfecto: lo publico ahora mismo en las cuentas oficiales de PubliVende. Dame un momento…",
       draft,
       publicarAhora: fuenteYa,
+    };
+  }
+
+  // Solo nivel («a nivel estatal»): se aplica al plan entero y se
+  // recalcula el alcance real de cada semana.
+  if (intent.nivel && !opts.fuenteImportada && !intent.url && !intent.mismo) {
+    const nuevo = await aplicarNivel({ user, draft, nivel: intent.nivel });
+    const cuotaTxt = await lineaCuota(user, nuevo, casa);
+    return {
+      respuesta:
+        `Listo: todo tu mes queda a nivel ${intent.nivel} y recalcule el alcance de cada semana ` +
+        `con el banco de comunidades de ese nivel (lo ves en cada tarjeta). ${cuotaTxt}`,
+      draft: nuevo,
     };
   }
 
@@ -1008,6 +1088,15 @@ export async function applyChatMessage(opts: {
     userId: user.id,
     instanteUnico:
       intent.hoy && semanaObjetivo === 1 ? instanteHoy(now, tzOffsetMin) : undefined,
+    redesElegidas: (() => {
+      let base: Red[] | undefined = intent.redesSolo ?? week.redesElegidas;
+      if (intent.redesFuera?.length) {
+        base = (base ?? channels.map((c) => c.red)).filter(
+          (r) => !intent.redesFuera!.includes(r),
+        );
+      }
+      return base;
+    })(),
   };
   let built = await buildWeek({ ...buildArgs, semana: semanaObjetivo });
   let rodada = "";

@@ -16,6 +16,7 @@ import {
   getPlanPanelFn,
   planChatFn,
   programPlanFn,
+  setNivelFn,
   publishNowFn,
 } from "@/lib/api/planner.functions";
 import { fetchMetadataFromLink, type SourceMetadata } from "@/services/import/fetchMetadata";
@@ -282,6 +283,25 @@ function CabinaDifusion() {
   }
 
   const totalSlots = draft.semanas.reduce((acc, w) => acc + w.slots.length, 0);
+  const nivelActual = draft.semanas.find((w) => w.fuente)?.nivel ?? draft.semanas[0]?.nivel ?? "nacional";
+  const [cambiandoNivel, setCambiandoNivel] = useState(false);
+
+  async function cambiarNivel(nivel: "local" | "estatal" | "nacional" | "global") {
+    const token = getSessionToken();
+    if (!token || cambiandoNivel || nivel === nivelActual) return;
+    setCambiandoNivel(true);
+    try {
+      const res = await setNivelFn({ data: { token, draft, nivel, casa } });
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      persistDraft(res.draft as PlanDraft);
+      toast.success(`Nivel ${nivel}: alcance recalculado en cada semana`);
+    } finally {
+      setCambiandoNivel(false);
+    }
+  }
 
   async function programar() {
     const token = getSessionToken();
@@ -583,6 +603,39 @@ function CabinaDifusion() {
           </div>
         </Card>
       )}
+
+      {/* Nivel de alcance: las 4 opciones, en horizontal */}
+      <Card className="mt-6 p-4">
+        <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
+          <Rocket className="h-4 w-4 text-primary" /> Nivel de alcance de tu difusión
+        </div>
+        <div className="flex gap-2">
+          {(
+            [
+              ["local", "Local"],
+              ["estatal", "Estatal"],
+              ["nacional", "Nacional"],
+              ["global", "Global"],
+            ] as const
+          ).map(([valor, etiqueta]) => (
+            <Button
+              key={valor}
+              type="button"
+              size="sm"
+              className="flex-1"
+              variant={nivelActual === valor ? "default" : "outline"}
+              disabled={cambiandoNivel}
+              onClick={() => void cambiarNivel(valor)}
+            >
+              {etiqueta}
+            </Button>
+          ))}
+        </div>
+        <p className="mt-2 text-xs text-muted-foreground">
+          Marca el alcance real de tu mes: al cambiarlo, cada semana recalcula su alcance
+          potencial con el banco de comunidades de ese nivel, y es el nivel con el que se publica.
+        </p>
+      </Card>
 
       {/* El resultado: así va tu mes */}
       <div className="mt-6 space-y-4">

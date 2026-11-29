@@ -5,7 +5,7 @@ import { getDb, schema } from "@/server/db";
 import { getFreshOAuthAccount } from "@/server/auth/token-refresh";
 import { publishToNetworkMulti } from "@/server/publish/networks";
 import { ensurePublicMediaUrl } from "@/server/publish/host-media";
-import { listHubChannels, getFreshHubToken } from "@/server/red/channels";
+import { listHubChannels, getFreshHubToken, listOfficialOAuthChannels } from "@/server/red/channels";
 import type { NichoKey } from "@/services/import/inferNiche";
 
 export interface ExpandDistributionInput {
@@ -97,6 +97,44 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
             s.error,
           );
           if (s.ok) redPublished = true;
+        }
+      }
+    }
+
+    // A2. [REGISTRO UNICO] Sin canal del hub para esta red: la cuenta
+    // oficial OAuth del administrador ES la superficie oficial (la
+    // misma que Conectar redes muestra conectada).
+    if (!hub) {
+      const oficiales = await listOfficialOAuthChannels().catch(() => []);
+      const off = oficiales.find((o) => o.red === red);
+      if (off) {
+        const acc = await getFreshOAuthAccount(off.userId, red);
+        if (acc?.accessToken) {
+          const copy = input.copyPorRed?.[red] ?? input.copy;
+          const offResults = await publishToNetworkMulti({
+            red,
+            accessToken: acc.accessToken,
+            pageId: acc.externalAccountId ?? undefined,
+            copy,
+            mediaUrl: publicMedia || input.mediaUrl,
+            mediaType: input.mediaType === "video" ? "video" : "imagen",
+            trackingSlug: input.trackingSlug,
+            appUrl,
+          });
+          for (const s of offResults) {
+            surfaces.push({ ...s, channel_name: `Red PubliVende (${acc.nombreCuenta})` });
+            await recordDistribution(
+              input.userId,
+              input.postId,
+              `hub:${red}:${s.surface}`,
+              `Red PubliVende (${acc.nombreCuenta})`,
+              undefined,
+              s.external_id,
+              s.ok ? "published" : "failed",
+              s.error,
+            );
+            if (s.ok) redPublished = true;
+          }
         }
       }
     }
