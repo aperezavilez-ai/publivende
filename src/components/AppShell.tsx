@@ -2,7 +2,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Calendar, BarChart3, Settings, LogOut,
   FolderOpen, Menu,
-  Radio, Layers, Rocket, AlertTriangle, PlugZap, Sparkles,
+  Radio, Layers, Rocket, AlertTriangle, PlugZap,
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { useAuth } from "@/lib/mock/auth";
@@ -17,14 +17,12 @@ import { isProductionModeClient } from "@/lib/production/session";
 // activo (violeta PubliVende vía tokens); fuera los colores por ítem.
 const CLIENT_NAV = [
   { to: "/dashboard", label: "Cabina de Difusión", icon: Radio },
-  { to: "/plan-ia", label: "Plan con IA", icon: Sparkles },
   { to: "/resultados", label: "Métricas", icon: BarChart3 },
   { to: "/configuracion", label: "Mi Plan & Saldo", icon: Settings },
 ] as const;
 
 const MOBILE_TABS = [
   { to: "/dashboard", label: "Cabina", icon: Radio },
-  { to: "/plan-ia", label: "Plan IA", icon: Sparkles },
   { to: "/resultados", label: "Métricas", icon: BarChart3 },
   { to: "/configuracion", label: "Plan & Saldo", icon: Settings },
 ] as const;

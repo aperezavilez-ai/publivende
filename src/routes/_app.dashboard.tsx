@@ -18,6 +18,7 @@ import {
   TrendingUp, BarChart3, Check, RefreshCw
 } from "lucide-react";
 import { ImportedPostPreview } from "@/components/ImportedPostPreview";
+import { PlanDelMes } from "@/components/PlanDelMes";
 import { sanitizeMediaUrl } from "@/services/import/mediaUrl";
 import {
   fetchMetadataFromLink, normalizeImportInput, isFacebookAdCode,
@@ -1054,6 +1055,9 @@ function CabinaDifusion() {
           </div>
         )}
       </div>
+
+      {/* Plan del mes con IA: integrado en la Cabina (todo parte del link) */}
+      <PlanDelMes sourceMeta={sourceMeta} />
     </div>
   );
 }

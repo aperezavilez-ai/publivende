@@ -1,8 +1,7 @@
-import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  Bot, User, Send, Sparkles, CalendarClock, X, RefreshCw, Home, Briefcase,
+  Bot, User, Send, Sparkles, CalendarClock, X, Home, Briefcase, Link2,
 } from "lucide-react";
 import { getSessionToken } from "@/lib/production/session";
 import { Card } from "@/components/ui/card";
@@ -16,21 +15,22 @@ import {
   planChatFn,
   programPlanFn,
 } from "@/lib/api/planner.functions";
-import { fetchMetadataFromLink } from "@/services/import/fetchMetadata";
+import { fetchMetadataFromLink, type SourceMetadata } from "@/services/import/fetchMetadata";
 import { NICHO_CATALOG } from "@/services/import/inferNiche";
 import type { PlanDraft, PlanFuente, PlanWeek } from "@/server/planner/engine";
 
-export const Route = createFileRoute("/_app/plan-ia")({
-  component: PlanIaPage,
-});
-
 /**
- * [PLAN IA — 2026-11-29] La pantalla de la IA: el usuario arma su plan de
- * difusión por semanas (1-4) conversando. Pega un link y dice la semana;
- * la IA clasifica, estima alcance, escribe los copies y muestra el plan;
- * con «Programar plan» los posts quedan programados y salen solos.
- * Función de la plataforma para todos los usuarios (cada post consume una
- * compartida de su plan); el admin tiene además el modo «casa».
+ * [PLAN DEL MES INTEGRADO EN LA CABINA — 2026-11-29]
+ * Corrección de Luis: NO dos opciones separadas (Cabina / Plan con IA).
+ * Una sola Cabina homologada: todo parte del link del Paso 1 y la IA, en
+ * la misma Cabina, ayuda a armar las publicaciones de todo el mes por
+ * semanas (1-4). Esta sección vive bajo el flujo de compartir: el link
+ * analizado en el Paso 1 se asigna a una semana con un toque, y el chat
+ * de la sección acepta instrucciones («el mismo la semana 2», «quita la
+ * semana 3», «propón la semana 4») y links pegados directamente.
+ * El motor es el del Plan IA (planner/engine): cuota por plan vía
+ * boost_requests, aprendizaje de horarios desde las métricas, modo casa
+ * para el admin. La pantalla separada /plan-ia se eliminó.
  */
 
 type Panel = Extract<Awaited<ReturnType<typeof getPlanPanelFn>>, { ok: true }>;
@@ -82,9 +82,20 @@ function fuenteResumen(fuente: PlanFuente): string {
   return "Propuesta libre de la IA";
 }
 
-export default function PlanIaPage() {
+export function fuenteDesdeMeta(meta: SourceMetadata): PlanFuente {
+  return {
+    tipo: "link",
+    url: meta.url,
+    titulo: meta.title,
+    texto: meta.originalCaption || meta.linkDescription || "",
+    imagen: meta.mediaType !== "video" && meta.mediaUrl ? meta.mediaUrl : undefined,
+    video: meta.mediaType === "video" ? meta.mediaUrl : undefined,
+    mediaTipo: meta.mediaType === "video" ? "video" : meta.mediaUrl ? "imagen" : "texto",
+  };
+}
+
+export function PlanDelMes({ sourceMeta }: { sourceMeta: SourceMetadata | null }) {
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [errorPanel, setErrorPanel] = useState<string | null>(null);
   const [casa, setCasa] = useState(false);
   const [draft, setDraft] = useState<PlanDraft>(emptyDraftClient);
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
@@ -92,29 +103,28 @@ export default function PlanIaPage() {
   const [enviando, setEnviando] = useState(false);
   const [programando, setProgramando] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
-
   const tzOffsetMin = new Date().getTimezoneOffset();
 
   async function loadPanel() {
     const token = getSessionToken();
     if (!token) return;
     const res = await getPlanPanelFn({ data: { token, tzOffsetMin } });
-    if (!res.ok) {
-      setErrorPanel(res.error);
-      return;
-    }
+    if (!res.ok) return;
     setPanel(res);
     if (mensajes.length === 0) {
       const restantes =
         res.quota.limite === null ? null : Math.max(0, res.quota.limite - res.quota.usados);
-      const saludo =
-        `Hola, soy la IA de PubliVende. Pégame un link y dime la semana: «este link lo quiero la semana 1». ` +
-        `Puedo repetir el mismo link en otra semana, trabajar un tema, o proponer yo el contenido.` +
-        (res.aprendizaje.resumen ? ` ${res.aprendizaje.resumen}` : "") +
-        (restantes !== null
-          ? ` Tu plan ${res.plan} tiene ${restantes} compartida(s) disponible(s).`
-          : "");
-      setMensajes([{ rol: "ia", texto: saludo }]);
+      setMensajes([
+        {
+          rol: "ia",
+          texto:
+            `Aquí armamos tu mes: el link que analices en el Paso 1 lo mandas a la semana que quieras con los botones de abajo, o pégame un link aquí y dime la semana.` +
+            (res.aprendizaje.resumen ? ` ${res.aprendizaje.resumen}` : "") +
+            (restantes !== null
+              ? ` Tu plan ${res.plan} tiene ${restantes} compartida(s) disponible(s).`
+              : ""),
+        },
+      ]);
     }
   }
 
@@ -145,33 +155,12 @@ export default function PlanIaPage() {
     }
   }
 
-  async function enviar() {
-    const texto = input.trim();
-    if (!texto || enviando) return;
+  async function hablarConIa(texto: string, fuenteImportada: PlanFuente | null) {
     const token = getSessionToken();
-    if (!token) return;
-    setInput("");
+    if (!token || enviando) return;
     setMensajes((m) => [...m, { rol: "user", texto }]);
     setEnviando(true);
     try {
-      let fuenteImportada: PlanFuente | null = null;
-      const urlMatch = texto.match(/https?:\/\/[^\s)]+/i);
-      if (urlMatch) {
-        try {
-          const meta = await fetchMetadataFromLink(urlMatch[0]);
-          fuenteImportada = {
-            tipo: "link",
-            url: meta.url,
-            titulo: meta.title,
-            texto: meta.originalCaption || meta.linkDescription || "",
-            imagen: meta.mediaType !== "video" && meta.mediaUrl ? meta.mediaUrl : undefined,
-            video: meta.mediaType === "video" ? meta.mediaUrl : undefined,
-            mediaTipo: meta.mediaType === "video" ? "video" : meta.mediaUrl ? "imagen" : "texto",
-          };
-        } catch {
-          fuenteImportada = { tipo: "link", url: urlMatch[0], mediaTipo: "texto" };
-        }
-      }
       const res = await planChatFn({
         data: { token, mensaje: texto, draft, fuenteImportada, tzOffsetMin, casa },
       });
@@ -185,6 +174,31 @@ export default function PlanIaPage() {
     } finally {
       setEnviando(false);
     }
+  }
+
+  async function enviar() {
+    const texto = input.trim();
+    if (!texto || enviando) return;
+    setInput("");
+    let fuenteImportada: PlanFuente | null = null;
+    const urlMatch = texto.match(/https?:\/\/[^\s)]+/i);
+    if (urlMatch) {
+      try {
+        const meta = await fetchMetadataFromLink(urlMatch[0]);
+        fuenteImportada = fuenteDesdeMeta(meta);
+      } catch {
+        fuenteImportada = { tipo: "link", url: urlMatch[0], mediaTipo: "texto" };
+      }
+    }
+    await hablarConIa(texto, fuenteImportada);
+  }
+
+  async function asignarLinkDeCabina(semana: number) {
+    if (!sourceMeta || enviando) return;
+    await hablarConIa(
+      `este link lo quiero la semana ${semana}`,
+      fuenteDesdeMeta(sourceMeta),
+    );
   }
 
   const totalSlots = draft.semanas.reduce((acc, w) => acc + w.slots.length, 0);
@@ -212,7 +226,7 @@ export default function PlanIaPage() {
           ...m,
           {
             rol: "ia",
-            texto: `Plan programado: ${res.programados} post(s) saldrán solos en sus días y horas. Puedes verlos y cancelarlos aquí al lado, en «Ya programados».`,
+            texto: `Plan programado: ${res.programados} post(s) saldrán solos en sus días y horas. Están aquí abajo, en «Ya programados», y puedes cancelarlos ahí.`,
           },
         ]);
       }
@@ -237,20 +251,16 @@ export default function PlanIaPage() {
   const programadosVisibles = (panel?.programados ?? []).filter((p) => p.casa === casa);
 
   return (
-    <div className="mx-auto w-full max-w-6xl px-4 py-6">
+    <div className="mt-8">
       <div className="mb-1 flex items-center gap-2">
-        <Sparkles className="h-6 w-6 text-primary" />
-        <h1 className="text-2xl font-bold">Plan con la IA</h1>
+        <Sparkles className="h-5 w-5 text-primary" />
+        <h2 className="text-xl font-bold">Tu plan del mes con IA</h2>
       </div>
-      <p className="mb-5 max-w-3xl text-sm text-muted-foreground">
-        Arma tu difusión por semanas hablando con la IA: pégame un link y dime la semana, y ella
-        clasifica, estima el alcance, escribe los copies y lo deja programado para que salga solo
-        por las cuentas oficiales de PubliVende.
+      <p className="mb-4 max-w-3xl text-sm text-muted-foreground">
+        Todo parte del link: el que analices en el Paso 1 mándalo a la semana que quieras, y la IA
+        arma las publicaciones de todo el mes — días, horas y textos — para que salgan solas por la
+        Red PubliVende.
       </p>
-
-      {errorPanel && (
-        <Card className="mb-4 border-destructive/40 p-4 text-sm text-destructive">{errorPanel}</Card>
-      )}
 
       {panel?.esAdmin && (
         <div className="mb-4 inline-flex rounded-lg border p-1">
@@ -273,9 +283,42 @@ export default function PlanIaPage() {
         </div>
       )}
 
+      {/* El link de la Cabina → a una semana */}
+      <Card className="mb-4 p-4">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <Link2 className="h-4 w-4 text-primary" /> Link analizado en la Cabina
+        </div>
+        {sourceMeta ? (
+          <>
+            <p className="mt-1.5 line-clamp-2 text-sm text-muted-foreground">
+              {sourceMeta.title || sourceMeta.originalCaption || sourceMeta.url}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">Mandarlo a:</span>
+              {[1, 2, 3, 4].map((n) => (
+                <Button
+                  key={n}
+                  size="sm"
+                  variant="outline"
+                  disabled={enviando}
+                  onClick={() => asignarLinkDeCabina(n)}
+                >
+                  Semana {n}
+                </Button>
+              ))}
+            </div>
+          </>
+        ) : (
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            Pega y analiza un link en el Paso 1 y aparecerá aquí listo para mandarlo a una semana —
+            o pégalo directamente en el chat de abajo.
+          </p>
+        )}
+      </Card>
+
       <div className="grid gap-4 lg:grid-cols-[1fr_380px]">
-        {/* Chat */}
-        <Card className="flex min-h-[540px] flex-col p-0">
+        {/* Chat con la IA */}
+        <Card className="flex min-h-[420px] flex-col p-0">
           <div className="flex-1 space-y-3 overflow-y-auto p-4">
             {mensajes.map((m, i) => (
               <div key={i} className={cn("flex gap-2", m.rol === "user" && "flex-row-reverse")}>
@@ -314,7 +357,7 @@ export default function PlanIaPage() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && enviar()}
-              placeholder="Pega un link y dime: «este link lo quiero la semana 1»"
+              placeholder="«el mismo la semana 2», «quita la semana 3», «propón la semana 4»…"
               disabled={enviando}
             />
             <Button onClick={enviar} disabled={enviando || !input.trim()} className="gap-1.5">
@@ -323,17 +366,12 @@ export default function PlanIaPage() {
           </div>
         </Card>
 
-        {/* Plan + programados */}
+        {/* Semanas + programados */}
         <div className="space-y-4">
           <Card className="p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="flex items-center gap-2 font-semibold">
-                <CalendarClock className="h-4 w-4 text-primary" /> Tu plan por semanas
-              </h2>
-              <Button size="sm" variant="ghost" onClick={loadPanel} className="gap-1.5">
-                <RefreshCw className="h-3.5 w-3.5" /> Actualizar
-              </Button>
-            </div>
+            <h3 className="mb-3 flex items-center gap-2 font-semibold">
+              <CalendarClock className="h-4 w-4 text-primary" /> Las 4 semanas
+            </h3>
             <div className="space-y-3">
               {draft.semanas.map((w) => (
                 <div key={w.semana} className="rounded-xl border p-3">
@@ -368,7 +406,7 @@ export default function PlanIaPage() {
                     </>
                   ) : (
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Pídela en el chat: un link, un tema o «propón la semana {w.semana}».
+                      Mándale el link de la Cabina o pídesela en el chat.
                     </p>
                   )}
                 </div>
@@ -397,10 +435,10 @@ export default function PlanIaPage() {
           </Card>
 
           <Card className="p-4">
-            <h2 className="mb-3 font-semibold">Ya programados</h2>
+            <h3 className="mb-3 font-semibold">Ya programados</h3>
             {programadosVisibles.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                Nada programado todavía. Arma una semana en el chat y pulsa «Programar plan».
+                Nada programado todavía. Arma una semana y pulsa «Programar plan».
               </p>
             ) : (
               <ul className="space-y-2.5">
