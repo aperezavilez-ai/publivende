@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { encryptSecret, decryptSecretLenient } from "@/server/crypto/vault";
 
 import { getDb, schema } from "@/server/db";
@@ -52,9 +52,15 @@ export async function upsertHubChannel(input: HubChannelInput): Promise<DbHubCha
     return rows[0]!;
   }
 
+  // [CANAL OFICIAL UNICO — 2026-11-29] Un canal NUEVO nace inactivo:
+  // conectar o sincronizar trae TODAS las paginas que el admin
+  // administra y ninguna debe quedar publicando por accidente (asi
+  // «EditCore AI» quedo como primer canal activo de Facebook y Meta
+  // rechazaba cada publicacion). El canal oficial se activa a mano
+  // en Red PubliVende, y activar uno apaga los demas de su red.
   const rows = await db
     .insert(schema.hubChannels)
-    .values({ ...values, red: input.red, externalAccountId: input.externalAccountId, activo: true })
+    .values({ ...values, red: input.red, externalAccountId: input.externalAccountId, activo: false })
     .returning();
   return rows[0]!;
 }
@@ -116,7 +122,24 @@ export async function updateHubChannel(id: string, patch: { nichos?: string[]; a
   const nichos = patch.nichos
     ? [...new Set(patch.nichos.map(normalizeNicho).filter(Boolean))]
     : undefined;
-  await getDb()
+  const db = getDb();
+  // [CANAL OFICIAL UNICO — 2026-11-29] Activar un canal apaga los
+  // demas de su red: una red tiene UN solo canal oficial activo, y
+  // el publicador toma ese, sin ambiguedad.
+  if (patch.activo === true) {
+    const [row] = await db
+      .select({ red: schema.hubChannels.red })
+      .from(schema.hubChannels)
+      .where(eq(schema.hubChannels.id, id))
+      .limit(1);
+    if (row) {
+      await db
+        .update(schema.hubChannels)
+        .set({ activo: false, updatedAt: new Date() })
+        .where(and(eq(schema.hubChannels.red, row.red), ne(schema.hubChannels.id, id)));
+    }
+  }
+  await db
     .update(schema.hubChannels)
     .set({ ...(nichos ? { nichos } : {}), ...(patch.activo === undefined ? {} : { activo: patch.activo }), updatedAt: new Date() })
     .where(eq(schema.hubChannels.id, id));

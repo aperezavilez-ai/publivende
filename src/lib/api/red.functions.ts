@@ -382,7 +382,13 @@ export const redSyncAdminAccountsToHub = createServerFn({ method: "POST" })
           }
         }
 
-        if (acc.externalAccountId) {
+        // [CANAL OFICIAL UNICO — 2026-11-29] Para Meta este paso NO
+        // corre: reescribia la fila de la pagina con el token de la
+        // CUENTA, y Meta rechazaba publicar como pagina
+        // («impersonating a user's page»). Las paginas de Meta ya
+        // quedaron escritas arriba con SU token de pagina (pasos 1
+        // y 2). Google y TikTok si usan este paso generico.
+        if (acc.externalAccountId && acc.oauthProvider !== "meta") {
           await upsertHubChannel({
             red: acc.red,
             externalAccountId: acc.externalAccountId,
