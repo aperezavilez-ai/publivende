@@ -297,7 +297,7 @@ function CabinaDifusion() {
         return;
       }
       persistDraft(res.draft as PlanDraft);
-      toast.success(`Nivel ${nivel}: alcance recalculado en cada semana`);
+      toast.success(`Nivel ${nivel}: tu difusión sale a nivel ${nivel}`);
     } finally {
       setCambiandoNivel(false);
     }
@@ -437,6 +437,12 @@ function CabinaDifusion() {
                 {label}
                 <span className={cn("h-1.5 w-1.5 rounded-full", canal ? "bg-emerald-500" : "bg-zinc-300")} />
                 {canal ? canal.nombre : "sin conectar"}
+                {canal
+                  ? (() => {
+                      const seg = panel.alcanceReal?.porRed.find((r) => r.red === red);
+                      return seg ? ` · ${fmtAlcance(seg.seguidores)} seguidores` : "";
+                    })()
+                  : ""}
               </span>
             );
           })}
@@ -562,20 +568,23 @@ function CabinaDifusion() {
               <p className="text-sm text-muted-foreground">
                 La IA ya lo analizó. Dime en el chat — o con estos botones — qué hago con él:
               </p>
-              <div className="flex flex-wrap gap-2">
-                <Button onClick={publicarActualYa} disabled={publicando || enviando} className="gap-1.5">
+              <div className="flex flex-col gap-2">
+                <Button onClick={publicarActualYa} disabled={publicando || enviando} className="gap-1.5 self-start">
                   <Rocket className="h-4 w-4" /> Publicar ahora
                 </Button>
-                {[1, 2, 3, 4].map((n) => (
-                  <Button
-                    key={n}
-                    variant="outline"
-                    onClick={() => asignarSemana(n)}
-                    disabled={enviando || publicando}
-                  >
-                    Semana {n}
-                  </Button>
-                ))}
+                <div className="flex flex-nowrap gap-2">
+                  {[1, 2, 3, 4].map((n) => (
+                    <Button
+                      key={n}
+                      variant="outline"
+                      className="flex-1"
+                      onClick={() => asignarSemana(n)}
+                      disabled={enviando || publicando}
+                    >
+                      Semana {n}
+                    </Button>
+                  ))}
+                </div>
               </div>
               {panel && (
                 <p className="text-xs text-muted-foreground">
@@ -632,8 +641,8 @@ function CabinaDifusion() {
           ))}
         </div>
         <p className="mt-2 text-xs text-muted-foreground">
-          Marca el alcance real de tu mes: al cambiarlo, cada semana recalcula su alcance
-          potencial con el banco de comunidades de ese nivel, y es el nivel con el que se publica.
+          Es el alcance de distribución con el que se publica: tu ciudad, tu estado, el país o
+          el mundo. La audiencia real es la de tus cuentas oficiales, medida abajo — no un estimado.
         </p>
       </Card>
 
@@ -643,6 +652,25 @@ function CabinaDifusion() {
           <h3 className="mb-3 flex items-center gap-2 font-semibold">
             <CalendarClock className="h-4 w-4 text-primary" /> Así va tu mes — las 4 semanas
           </h3>
+          {panel?.alcanceReal ? (
+            <p className="mb-3 text-xs text-muted-foreground">
+              {panel.alcanceReal.total !== null ? (
+                <>
+                  Alcance real de la Red:{" "}
+                  <strong className="text-foreground">
+                    {fmtAlcance(panel.alcanceReal.total)} seguidores
+                  </strong>{" "}
+                  medidos de las cuentas oficiales (
+                  {panel.alcanceReal.porRed
+                    .map((r) => `${r.red}: ${fmtAlcance(r.seguidores)}`)
+                    .join(" · ")}
+                  ).
+                </>
+              ) : (
+                <>La Red aún no tiene medición de seguidores: se mide sola desde las cuentas oficiales conectadas.</>
+              )}
+            </p>
+          ) : null}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {draft.semanas.map((w) => (
               <div key={w.semana} className="rounded-xl border p-3">
@@ -660,11 +688,7 @@ function CabinaDifusion() {
                       {fuenteResumen(w.fuente)}
                     </p>
                     <p className="mt-1 text-xs">
-                      Nivel {w.nivel} · alcance potencial{" "}
-                      <strong>
-                        {fmtAlcance(w.alcanceMin)}–{fmtAlcance(w.alcanceMax)}
-                      </strong>{" "}
-                      personas
+                      Nivel {w.nivel} · sale por la Red oficial de PubliVende
                     </p>
                     <ul className="mt-1.5 space-y-1">
                       {w.slots.map((s, i) => (
@@ -723,8 +747,7 @@ function CabinaDifusion() {
                       <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{p.copy}</p>
                       <p className="mt-0.5 text-[11px] text-muted-foreground">
                         {nichoLabel(p.nicho)} · {p.redes.join(", ")}
-                        {p.alcanceMax > 0 &&
-                          ` · alcance potencial ${fmtAlcance(p.alcanceMin)}–${fmtAlcance(p.alcanceMax)}`}
+
                       </p>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1.5">

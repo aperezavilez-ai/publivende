@@ -400,6 +400,61 @@ export function estimateReach(communities: Array<{ miembrosEstimados: number }>)
   };
 }
 
+export interface AlcanceReal {
+  total: number | null;
+  porRed: Array<{ red: string; seguidores: number }>;
+  medidoEn: string | null;
+}
+
+let alcanceRealCache: { at: number; value: AlcanceReal } | null = null;
+
+/**
+ * [ALCANCE REAL — 2026-11-29] La medicion sale de las redes mismas:
+ * los seguidores REALES de las cuentas oficiales, que los colectores
+ * de Metricas ya traen de cada API (Facebook followers_count,
+ * Instagram followers_count, TikTok follower_count, YouTube
+ * subscriberCount) y guardan en account_snapshots. Nada del banco de
+ * comunidades sembrado a mano: ese banco es un MAPA de donde esta la
+ * gente, no una audiencia medible, y usarlo como «alcance» era poner
+ * numeros por poner (veredicto de Luis, 2026-11-29). Sin snapshots
+ * todavia, total = null y la pantalla lo dice: aun sin medicion.
+ */
+export async function getAlcanceRealRed(): Promise<AlcanceReal> {
+  if (alcanceRealCache && Date.now() - alcanceRealCache.at < 5 * 60 * 1000) {
+    return alcanceRealCache.value;
+  }
+  let value: AlcanceReal = { total: null, porRed: [], medidoEn: null };
+  try {
+    const oficiales = await listOfficialOAuthChannels();
+    const ownerIds = [...new Set(oficiales.map((o) => o.userId))];
+    if (ownerIds.length) {
+      const snaps = await getDb()
+        .select()
+        .from(schema.accountSnapshots)
+        .where(inArray(schema.accountSnapshots.userId, ownerIds))
+        .orderBy(asc(schema.accountSnapshots.fecha));
+      const latest = new Map<string, { seguidores: number; fecha: string }>();
+      for (const sn of snaps) {
+        latest.set(sn.red, { seguidores: sn.seguidores, fecha: String(sn.fecha) });
+      }
+      const porRed = [...latest.entries()].map(([red, v]) => ({ red, seguidores: v.seguidores }));
+      if (porRed.length) {
+        value = {
+          total: porRed.reduce((acc, r) => acc + r.seguidores, 0),
+          porRed,
+          medidoEn: porRed.length
+            ? [...latest.values()].map((v) => v.fecha).sort().slice(-1)[0]!
+            : null,
+        };
+      }
+    }
+  } catch {
+    value = { total: null, porRed: [], medidoEn: null };
+  }
+  alcanceRealCache = { at: Date.now(), value };
+  return value;
+}
+
 async function reachFor(nicho: NichoKey, nivel: NivelAlcance, ciudad: string, estado: string) {
   const db = getDb();
   const rows = await db
@@ -793,7 +848,10 @@ export async function buildWeek(opts: {
     const filtradas = redes.filter((r) => opts.redesElegidas!.includes(r));
     if (filtradas.length) redes = filtradas;
   }
-  const alcance = await reachFor(nicho, nivel, opts.ciudad, opts.estado);
+  // [ALCANCE REAL] La semana ya no hereda el «potencial» del banco
+  // sembrado: su alcance es el de la Red oficial medida de las APIs.
+  const real = await getAlcanceRealRed();
+  const alcance = { min: real.total ?? 0, max: real.total ?? 0, comunidades: 0 };
 
   const ranges = weekRanges(now, tzOffsetMin);
   const range = ranges[semana - 1];
@@ -958,10 +1016,11 @@ export async function preparePublishNow(opts: {
 /**
  * [NIVEL DE ALCANCE — 2026-11-29] El selector de nivel (local, estatal,
  * nacional, global) que la Cabina manual tenia y la Cabina IA perdio.
- * Aplicarlo recalcula el alcance REAL de cada semana con el banco de
- * comunidades de ese nivel y deja el nivel puesto en todo el plan:
- * es el que programPlan usa al publicar. No regenera textos ni mueve
- * fechas: el nivel marca alcance, no contenido.
+ * Aplicarlo deja el nivel puesto en todo el plan: es el alcance de
+ * DISTRIBUCION con el que programPlan publica (ciudad, estado, pais
+ * o mundo). No regenera textos, no mueve fechas y ya NO recalcula
+ * cifras del banco: la audiencia real es la de la Red oficial,
+ * medida de las cuentas (getAlcanceRealRed).
  */
 export async function aplicarNivel(opts: {
   user: DbUser;
@@ -972,10 +1031,10 @@ export async function aplicarNivel(opts: {
   for (const w of draft.semanas) {
     w.nivel = opts.nivel;
     if (w.fuente) {
-      const r = await reachFor(w.nicho, opts.nivel, opts.user.ciudad ?? "", "");
-      w.alcanceMin = r.min;
-      w.alcanceMax = r.max;
-      w.comunidades = r.comunidades;
+      // El nivel es el alcance de DISTRIBUCION (ciudad/estado/pais/
+      // mundo) con el que se publica; la audiencia real es la de la
+      // Red oficial y no cambia con el nivel: no se recalcula nada.
+      w.comunidades = 0;
     }
   }
   return draft;
@@ -1153,7 +1212,7 @@ export async function applyChatMessage(opts: {
 
   const rangoTxt =
     built.alcanceMax > 0
-      ? `alcance potencial ${formatAlcance(built.alcanceMin)}–${formatAlcance(built.alcanceMax)} personas (banco de ${built.comunidades} comunidades del nicho)`
+      ? built.alcanceMax > 0 ? `alcance real de la Red: ${formatAlcance(built.alcanceMax)} seguidores medidos de las cuentas oficiales` : `la Red aun no tiene medicion de seguidores; se mide sola de las cuentas oficiales`
       : "sin comunidades del banco para estimar alcance";
   const detalleSlots = built.slots
     .map((s) => {

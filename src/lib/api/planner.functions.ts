@@ -23,6 +23,7 @@ import {
   weekRanges,
   type PlanDraft,
   type PlanFuente,
+  getAlcanceRealRed,
 } from "@/server/planner/engine";
 
 /**
@@ -87,11 +88,12 @@ export const getPlanPanelFn = createServerFn({ method: "POST" })
     try {
       const user = await requireUser(data.token);
       const now = new Date();
-      const [channels, aprendizaje, programados, quota] = await Promise.all([
+      const [channels, aprendizaje, programados, quota, alcanceReal] = await Promise.all([
         getPlannerChannels(),
         bestSchedule(user.id, data.tzOffsetMin),
         listPlannedPosts(user.id),
         boostQuota(user),
+        getAlcanceRealRed(),
       ]);
       return {
         ok: true as const,
@@ -99,6 +101,7 @@ export const getPlanPanelFn = createServerFn({ method: "POST" })
         plan: user.plan ?? "free",
         quota,
         channels,
+        alcanceReal,
         aprendizaje: { aprendido: aprendizaje.aprendido, resumen: aprendizaje.resumen },
         programados,
         rangos: weekRanges(now, data.tzOffsetMin).map((r) => ({
@@ -189,6 +192,11 @@ export const planChatFn = createServerFn({ method: "POST" })
             : quota.limite === null
               ? `Su plan ${user.plan ?? "free"} no tiene límite de compartidas.`
               : `Su plan es ${user.plan ?? "free"}: le quedan ${Math.max(0, quota.limite - quota.usados)} compartida(s) y el plan en armado lleva ${totalDraft} post(s). Si no le alcanza, invítalo con tacto a recargar o subir de plan en «Mi Plan & Saldo».`;
+          const alcanceReal = await getAlcanceRealRed();
+          const alcanceRealTxt =
+            alcanceReal.total !== null
+              ? ` Alcance REAL de la Red oficial: ${alcanceReal.total} seguidores medidos de las cuentas (${alcanceReal.porRed.map((r) => `${r.red}: ${r.seguidores}`).join(", ")}). Esa es la audiencia real; no cites bancos de comunidades como audiencia.`
+              : " La Red oficial aun no tiene medicion de seguidores; no inventes cifras de audiencia.";
           const estadoMes = result.draft.semanas
             .map((w) => `Semana ${w.semana}: ${w.fuente ? `llena (${w.slots.length} post(s), nicho ${nicheNombre(w.nicho as never)})` : "vacía"}`)
             .join(". ");
@@ -198,6 +206,7 @@ export const planChatFn = createServerFn({ method: "POST" })
             mensajeUsuario: data.mensaje,
             hechos:
               result.respuesta +
+              alcanceRealTxt +
               (result.publicarAhora ? " La publicación pedida sale AHORA MISMO en vivo." : ""),
             negocio: user.nombreNegocio || "su negocio",
             nicho: nicheNombre(nichoActual as never),
