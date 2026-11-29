@@ -4,7 +4,7 @@ import type { DbUser } from "@/server/db/schema";
 import { isRealAIEnabled } from "@/server/config";
 import { listHubChannels } from "@/server/red/channels";
 import { publishForUser } from "@/server/publish/service";
-import { generateHubPostOpenAI } from "@/server/ai/openai";
+import { generateDifusionPostOpenAI, generateHubPostOpenAI } from "@/server/ai/openai";
 import { redAcceptsMedia } from "@/lib/red/limits";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
 import { inferNichoFromText, NICHO_CATALOG, type NichoKey } from "@/services/import/inferNiche";
@@ -468,12 +468,24 @@ export async function bestSchedule(userId: string, tzOffsetMin: number): Promise
 /* Construcción de una semana                                          */
 /* ------------------------------------------------------------------ */
 
+/**
+ * [IMPULSO VIRAL — 2026-11-29] Garantía determinista: salga de la IA o
+ * de la plantilla, NINGUNA publicación se entrega con menos de 3
+ * hashtags — si el texto trae pocos, se cierra con el bloque del nicho.
+ */
+export function conHashtags(copy: string, nicho: NichoKey): string {
+  const actuales = (copy.match(/#[\p{L}\p{N}_]+/gu) ?? []).length;
+  if (actuales >= 3) return copy;
+  return `${copy.trim()}\n\n${nicheHashtags(nicho).join(" ")}`;
+}
+
 async function buildCopy(opts: {
   fuente: PlanFuente;
   nicho: NichoKey;
   fecha: Date;
   indice: number;
   cuenta: string;
+  negocio?: string;
   redPrincipal: Red;
   casa: boolean;
 }): Promise<{ copy: string; fuente: "ia" | "reglas" }> {
@@ -492,17 +504,27 @@ async function buildCopy(opts: {
 
   if (isRealAIEnabled()) {
     try {
-      const aiCopy = await generateHubPostOpenAI({
-        cuenta,
-        red: redPrincipal,
-        nichos: [nicheNombre(nicho)],
-        tema,
-      });
+      // Cliente = DIFUSIÓN viral de su publicación; casa = contenido del hub.
+      const aiCopy =
+        !casa && fuente.tipo !== "libre"
+          ? await generateDifusionPostOpenAI({
+              negocio: opts.negocio || nicheNombre(nicho),
+              nicho: nicheNombre(nicho),
+              textoBase: fuente.tipo === "link" ? (fuente.texto || fuente.titulo || "") : (fuente.tema ?? ""),
+              red: redPrincipal,
+              pilar,
+            })
+          : await generateHubPostOpenAI({
+              cuenta,
+              red: redPrincipal,
+              nichos: [nicheNombre(nicho)],
+              tema,
+            });
       if (aiCopy.trim().length >= 40) {
         let copy = aiCopy.trim();
         if (fuente.tipo === "link" && fuente.url) copy = `${copy}\n\n👉 ${fuente.url}`;
         else if (casa) copy = `${copy}\n\n${invitationSuffix(nicho)}`;
-        return { copy, fuente: "ia" };
+        return { copy: conHashtags(copy, nicho), fuente: "ia" };
       }
     } catch (err) {
       console.error("[planner] IA falló, se usa plantilla:", err);
@@ -513,12 +535,12 @@ async function buildCopy(opts: {
   if (fuente.tipo === "link") {
     const base = (fuente.texto || fuente.titulo || "Mira esta publicación").trim();
     const variants = [
-      `📣 ${base}`,
-      `¿Ya lo viste? ${base}`,
-      `Guarda y comparte esto: ${base}`,
+      `🔥 Esto es para ti: ${base}`,
+      `¿Todavía no lo conoces? 😱 ${base}`,
+      `Guárdalo porque lo vas a querer: ${base}`,
     ];
     return {
-      copy: `${variants[indice % variants.length]}\n\n👉 ${fuente.url ?? ""}\n\n${hashtags}`,
+      copy: `${variants[indice % variants.length]}\n\n💬 Comenta, comparte o escríbenos y te atendemos hoy.\n\n👉 ${fuente.url ?? ""}\n\n${hashtags}`,
       fuente: "reglas",
     };
   }
@@ -526,13 +548,17 @@ async function buildCopy(opts: {
   const consejo = CONSEJO_POR_NICHO[nicho] ?? CONSEJO_POR_NICHO.general;
   const temaCorto = fuente.tipo === "tema" ? (fuente.tema ?? "").trim() : buildAiTema(nicho, fecha);
   return {
-    copy: `${temaCorto.charAt(0).toUpperCase() + temaCorto.slice(1)}\n\n💡 ${consejo.charAt(0).toUpperCase() + consejo.slice(1)}.\n\n${hashtags}`,
+    copy: conHashtags(
+      `${temaCorto.charAt(0).toUpperCase() + temaCorto.slice(1)}\n\n💡 ${consejo.charAt(0).toUpperCase() + consejo.slice(1)}.\n\n${hashtags}`,
+      nicho,
+    ),
     fuente: "reglas",
   };
 }
 
 export async function buildWeek(opts: {
   fuente: PlanFuente;
+  negocio?: string;
   semana: number;
   nivel: NivelAlcance;
   now: Date;
@@ -577,6 +603,7 @@ export async function buildWeek(opts: {
       fecha: instants[i],
       indice: i,
       cuenta: cuentaPrincipal,
+      negocio: opts.negocio,
       redPrincipal: redes[0] ?? "facebook",
       casa,
     });
@@ -689,6 +716,7 @@ export async function preparePublishNow(opts: {
     fecha: now,
     indice: 0,
     cuenta: cuentaPrincipal,
+    negocio: opts.user.nombreNegocio || undefined,
     redPrincipal: redes[0] ?? "facebook",
     casa,
   });
@@ -774,7 +802,7 @@ export async function applyChatMessage(opts: {
     if (tema.length >= 4) fuente = { tipo: "tema", tema };
   }
 
-  const semanaObjetivo =
+  let semanaObjetivo =
     intent.semana ?? draft.semanas.find((w) => !w.fuente)?.semana ?? undefined;
 
   if (!fuente || !semanaObjetivo) {
@@ -788,9 +816,9 @@ export async function applyChatMessage(opts: {
 
   const week = semanaDe(semanaObjetivo);
   const nivel = intent.nivel ?? week.nivel ?? "nacional";
-  const built = await buildWeek({
+  const buildArgs = {
     fuente,
-    semana: semanaObjetivo,
+    negocio: user.nombreNegocio || undefined,
     nivel,
     now,
     tzOffsetMin,
@@ -800,8 +828,24 @@ export async function applyChatMessage(opts: {
     channels,
     aprendizaje,
     casa,
-  });
-  draft.semanas[draft.semanas.indexOf(week)] = built;
+  };
+  let built = await buildWeek({ ...buildArgs, semana: semanaObjetivo });
+  let rodada = "";
+  if (built.slots.length === 0 && !intent.semana) {
+    // La semana salió sin días (p. ej. es domingo por la tarde): la IA no
+    // deja el contenido en el aire — lo rueda sola a la primera semana
+    // que sí tenga días y lo dice.
+    for (let n = semanaObjetivo + 1; n <= 4; n++) {
+      const intento = await buildWeek({ ...buildArgs, semana: n });
+      if (intento.slots.length > 0) {
+        rodada = ` La semana ${semanaObjetivo} ya no tiene días disponibles, así que te lo dejé en la semana ${n}.`;
+        semanaObjetivo = n;
+        built = intento;
+        break;
+      }
+    }
+  }
+  draft.semanas[draft.semanas.indexOf(semanaDe(semanaObjetivo))] = built;
 
   const rangoTxt =
     built.alcanceMax > 0
@@ -815,7 +859,7 @@ export async function applyChatMessage(opts: {
     })
     .join(", ");
   let respuesta =
-    `Semana ${semanaObjetivo} lista: ${nicheNombre(built.nicho)}, nivel ${nivel}, ${rangoTxt}. ` +
+    `Semana ${semanaObjetivo} lista: ${nicheNombre(built.nicho)}, nivel ${nivel}, ${rangoTxt}.${rodada} ` +
     (built.slots.length
       ? `Sale ${detalleSlots} en ${(built.slots[0]?.redes ?? []).join(", ") || "ninguna red disponible"}.`
       : "Sin días disponibles esta semana.") +

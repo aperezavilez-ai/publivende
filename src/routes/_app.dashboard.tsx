@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   Bot, User, Send, Sparkles, CalendarClock, X, Home, Briefcase, Rocket, Wallet,
+  Facebook, Instagram, Music2, Youtube,
 } from "lucide-react";
 import { getSessionToken } from "@/lib/production/session";
 import { Card } from "@/components/ui/card";
@@ -92,6 +93,13 @@ function fuenteResumen(fuente: PlanFuente): string {
   return "Propuesta libre de la IA";
 }
 
+const REDES_OFICIALES = [
+  { red: "facebook", label: "Facebook", Icon: Facebook },
+  { red: "instagram", label: "Instagram", Icon: Instagram },
+  { red: "tiktok", label: "TikTok", Icon: Music2 },
+  { red: "youtube", label: "YouTube (Google)", Icon: Youtube },
+] as const;
+
 function fuenteDesdeMeta(meta: SourceMetadata): PlanFuente {
   return {
     tipo: "link",
@@ -138,7 +146,7 @@ function CabinaDifusion() {
         {
           rol: "ia",
           texto:
-            `Hola, yo me encargo de tu difusión. Pégame el link de tu publicación y dime cómo lo quieres: ` +
+            `Hola, soy tu cerebro de marketing en PubliVende: analizo tu nicho y tu mercado, armo tu estrategia de viralización y publico por ti. Pégame el link de tu publicación y dime cómo lo quieres: ` +
             `«publícalo ya», «este link la semana 1», o armamos el mes completo semana por semana — yo relleno todo: textos, redes, días y horas.` +
             (res.aprendizaje.resumen ? ` ${res.aprendizaje.resumen}` : "") +
             (r !== null
@@ -360,6 +368,33 @@ function CabinaDifusion() {
         </div>
       )}
 
+
+      {/* Las 4 redes oficiales y su conexión: siempre visibles */}
+      {panel && (
+        <Card className="mb-4 flex flex-wrap items-center gap-2 px-4 py-3">
+          <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+            Se comparte por la Red PubliVende:
+          </span>
+          {REDES_OFICIALES.map(({ red, label, Icon }) => {
+            const canal = panel.channels.find((c) => c.red === red);
+            return (
+              <span
+                key={red}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
+                  canal ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "text-muted-foreground",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+                <span className={cn("h-1.5 w-1.5 rounded-full", canal ? "bg-emerald-500" : "bg-zinc-300")} />
+                {canal ? canal.nombre : "sin conectar"}
+              </span>
+            );
+          })}
+        </Card>
+      )}
+
       {/* LA IA MANDA: el chat es la Cabina */}
       <Card className="flex min-h-[430px] flex-col p-0">
         <div className="flex items-center gap-2 border-b px-4 py-3">
@@ -452,6 +487,23 @@ function CabinaDifusion() {
                   </Button>
                 ))}
               </div>
+              {panel && (
+                <p className="text-xs text-muted-foreground">
+                  Sale en:{" "}
+                  <strong>
+                    {REDES_OFICIALES.filter(({ red }) => {
+                      const conectada = panel.channels.some((c) => c.red === red);
+                      if (!conectada) return false;
+                      if (fuenteActual.mediaType === "video") return true;
+                      if (fuenteActual.mediaType === "imagen") return red === "facebook" || red === "instagram";
+                      return red === "facebook";
+                    })
+                      .map(({ label }) => label)
+                      .join(", ") || "ninguna red disponible"}
+                  </strong>{" "}
+                  — las cuentas oficiales de PubliVende.
+                </p>
+              )}
               {!casa && restantes !== null && (
                 <p className="text-xs text-muted-foreground">
                   Cada publicación usa 1 compartida; te quedan {restantes}.
@@ -495,6 +547,9 @@ function CabinaDifusion() {
                       {w.slots.map((s, i) => (
                         <li key={i} className="text-xs text-muted-foreground">
                           • {fmtFecha(s.fecha)} — {s.redes.join(", ")}
+                          <span className="mt-0.5 line-clamp-3 block pl-2 text-[11px] italic">
+                            “{s.copy}”
+                          </span>
                         </li>
                       ))}
                     </ul>

@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
-import { isProductionMode } from "@/server/config";
+import { isProductionMode, isRealAIEnabled } from "@/server/config";
+import { generateMarketingBrainReplyOpenAI } from "@/server/ai/openai";
 import { verifySessionToken } from "@/server/auth/crypto";
 import { findUserById } from "@/server/auth/users";
 import type { DbUser } from "@/server/db/schema";
@@ -140,9 +141,46 @@ export const planChatFn = createServerFn({ method: "POST" })
         channels,
         nichoDefecto: nichoDefectoDe(user),
       });
+      // [CEREBRO DE MARKETING — 2026-11-29] Las manos hicieron el trabajo
+      // (asignar/programar/publicar con los hechos en result.respuesta);
+      // el cerebro pone la voz del estratega sobre esos hechos. Si la IA
+      // no está disponible, la respuesta mecánica se entrega tal cual.
+      let respuestaFinal = result.respuesta;
+      if (isRealAIEnabled()) {
+        try {
+          const quota = await boostQuota(user);
+          const totalDraft = result.draft.semanas.reduce((acc, w) => acc + w.slots.length, 0);
+          const planInfo = data.casa
+            ? "Modo casa: las publicaciones no consumen cuota."
+            : quota.limite === null
+              ? `Su plan ${user.plan ?? "free"} no tiene límite de compartidas.`
+              : `Su plan es ${user.plan ?? "free"}: le quedan ${Math.max(0, quota.limite - quota.usados)} compartida(s) y el plan en armado lleva ${totalDraft} post(s). Si no le alcanza, invítalo con tacto a recargar o subir de plan en «Mi Plan & Saldo».`;
+          const estadoMes = result.draft.semanas
+            .map((w) => `Semana ${w.semana}: ${w.fuente ? `llena (${w.slots.length} post(s), nicho ${nicheNombre(w.nicho as never)})` : "vacía"}`)
+            .join(". ");
+          const nichoActual =
+            [...result.draft.semanas].reverse().find((w) => w.fuente)?.nicho ?? nichoDefectoDe(user);
+          const cerebro = await generateMarketingBrainReplyOpenAI({
+            mensajeUsuario: data.mensaje,
+            hechos:
+              result.respuesta +
+              (result.publicarAhora ? " La publicación pedida sale AHORA MISMO en vivo." : ""),
+            negocio: user.nombreNegocio || "su negocio",
+            nicho: nicheNombre(nichoActual as never),
+            ciudad: user.ciudad ?? "",
+            aprendizaje: aprendizaje.resumen ?? "",
+            planInfo,
+            estadoMes,
+            casa: data.casa,
+          });
+          if (cerebro.trim().length >= 30) respuestaFinal = cerebro.trim();
+        } catch (err) {
+          console.error("[planner] cerebro de marketing falló, va la respuesta mecánica:", err);
+        }
+      }
       return {
         ok: true as const,
-        respuesta: result.respuesta,
+        respuesta: respuestaFinal,
         draft: result.draft,
         publicarAhora: result.publicarAhora ?? null,
       };

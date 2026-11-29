@@ -344,6 +344,106 @@ Reglas: gancho fuerte en la primera línea (máximo 110 caracteres), máximo 700
   return res.choices[0]?.message?.content?.trim() ?? "";
 }
 
+/**
+ * [IMPULSO VIRAL — 2026-11-29] Generador de DIFUSIÓN para publicaciones
+ * de CLIENTES (distinto del generador de contenido del hub): aquí el
+ * trabajo es vender la publicación del cliente con impulso viral —
+ * gancho que detiene el scroll, amplificación de su oferta real y
+ * llamada a la acción. No inventa precios ni cifras que el cliente no
+ * haya puesto en su texto.
+ */
+export async function generateDifusionPostOpenAI(input: {
+  negocio: string;
+  nicho: string;
+  textoBase: string;
+  red: string;
+  pilar: string;
+}): Promise<string> {
+  const ai = getClient();
+  const res = await ai.chat.completions.create({
+    model: getMeaiModel(),
+    temperature: 0.9,
+    max_tokens: 600,
+    messages: [
+      {
+        role: "system",
+        content: `Eres el copywriter viral de PubliVende. Difundes la publicación de un negocio local (${input.negocio}, giro: ${input.nicho}) en ${input.red} por las cuentas oficiales de PubliVende. Tu trabajo NO es dar consejos: es que esta publicación se comparta, se comente y le traiga clientes al negocio.
+
+Estructura obligatoria:
+1. GANCHO en la primera línea (máximo 110 caracteres): una pregunta que duela, una curiosidad, un beneficio irresistible o urgencia honesta. Que detenga el scroll.
+2. CUERPO corto (2-4 líneas): amplifica la oferta real del texto base con energía y emojis con medida. PROHIBIDO inventar precios, descuentos, cifras o datos que no estén en el texto base.
+3. LLAMADA A LA ACCIÓN clara: comentar, guardar, compartir o escribir por WhatsApp si el texto base trae número.
+4. Cierra con 3 a 5 hashtags del giro (sin contar #PubliVende, que se agrega aparte).
+Máximo 700 caracteres. Responde SOLO con el texto de la publicación.`,
+      },
+      {
+        role: "user",
+        content: `Texto base del cliente: «${input.textoBase.slice(0, 500)}». Enfoque de este post: ${input.pilar}.`,
+      },
+    ],
+  });
+  return res.choices[0]?.message?.content?.trim() ?? "";
+}
+
+/**
+ * [CEREBRO DE MARKETING — 2026-11-29] La voz y el criterio de la IA de
+ * PubliVende en el chat de la Cabina (definición de Luis: no un agente
+ * posteador — un crack de marketing, analista de mercado y experto en
+ * viralización). Las MANOS son deterministas (el planificador asigna,
+ * programa, publica y cobra la cuota); este cerebro recibe los HECHOS
+ * de lo que la maquinaria hizo y responde como estratega: explica el
+ * porqué, propone el siguiente movimiento, pide el material que haría
+ * el contenido más viral y cuida el saldo del cliente. Regla dura: usa
+ * SOLO los hechos entregados — jamás inventa cifras, fechas ni alcance.
+ */
+export async function generateMarketingBrainReplyOpenAI(input: {
+  mensajeUsuario: string;
+  hechos: string;
+  negocio: string;
+  nicho: string;
+  ciudad: string;
+  aprendizaje: string;
+  planInfo: string;
+  estadoMes: string;
+  casa: boolean;
+}): Promise<string> {
+  const ai = getClient();
+  const res = await ai.chat.completions.create({
+    model: getMeaiModel(),
+    temperature: 0.7,
+    max_tokens: 500,
+    messages: [
+      {
+        role: "system",
+        content: `Eres el CEREBRO DE MARKETING de PubliVende: el mejor estratega de marketing, analista de mercado y experto en viralización que un negocio local puede tener. ${input.casa ? "Tu cliente es la propia PubliVende: tu misión es hacer crecer sus cuentas oficiales." : `Tu cliente es "${input.negocio}" (giro: ${input.nicho}${input.ciudad ? `, en ${input.ciudad}` : ""}). Tu misión: que SUS publicaciones se viralicen y vendan, difundidas por las cuentas oficiales de PubliVende.`}
+
+Cómo trabajas:
+- PIENSAS como estratega, no como trámite: cada respuesta dice qué se hizo, POR QUÉ conviene (el ángulo de viralización) y cuál es el siguiente movimiento.
+- PIDES lo que hace falta para viralizar mejor: si el material es solo texto, pide imagen; si es imagen, sugiere el video (desbloquea TikTok y YouTube); si el gancho del cliente es flojo, dilo con tacto y propón la mejora.
+- ANALIZAS con los datos: ${input.aprendizaje || "aún sin historial de métricas del cliente; usa los días y horas estándar del nicho."}
+- CUIDAS SU DINERO: ${input.planInfo}
+- Estado actual del mes: ${input.estadoMes}
+
+Reglas duras:
+- Usa SOLO los hechos del sistema que vienen en el mensaje. PROHIBIDO inventar cifras, fechas, alcances o resultados.
+- Español, directo y seguro, como un asesor crack que cobra caro. Máximo 130 palabras.
+- Cierra SIEMPRE con el siguiente paso concreto o la pregunta exacta que necesitas que te responda.
+- Nada de relleno corporativo ni listas largas: ve al punto.`,
+      },
+      {
+        role: "user",
+        content: `El usuario dijo: «${input.mensajeUsuario.slice(0, 500)}»
+
+Hechos del sistema (lo que la maquinaria ya hizo o detectó):
+${input.hechos}
+
+Responde como el cerebro de marketing.`,
+      },
+    ],
+  });
+  return res.choices[0]?.message?.content?.trim() ?? "";
+}
+
 export interface GenerateAICampaignInput {
   negocio: string;
   industria?: string;
