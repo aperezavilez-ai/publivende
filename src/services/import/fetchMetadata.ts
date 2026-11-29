@@ -105,7 +105,8 @@ export async function fetchMetadataFromLink(
     platform === "tiktok" ||
     platform === "youtube" ||
     normalized.includes("/reel") ||
-    normalized.includes("/shorts");
+    normalized.includes("/shorts") ||
+    normalized.includes("/share/v/");
 
   let resolvedPageName = platform === "facebook" ? extractFacebookPageName(normalized) : undefined;
   const base = (): Omit<SourceMetadata, "originalCaption" | "mediaUrl" | "fetchedFromLink"> => ({
@@ -137,11 +138,11 @@ export async function fetchMetadataFromLink(
         },
       });
 
-      if (graph.ok && graph.caption && graph.videoUrl) {
+      if (graph.ok && graph.videoUrl) {
         return {
           ...base(),
           url: graph.finalUrl,
-          originalCaption: graph.caption,
+          originalCaption: graph.caption ?? "",
           mediaUrl: graph.videoUrl,
           mediaType: "video",
           fetchedFromLink: true,

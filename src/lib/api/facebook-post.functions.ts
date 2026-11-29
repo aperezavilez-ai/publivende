@@ -71,6 +71,8 @@ function extractPostId(url: string): string | null {
     /story_fbid=(pfbid[\w-]+|\d+)/i,
     /[?&]fbid=(pfbid[\w-]+|\d+)/i,
     /\/videos\/(pfbid[\w-]+|\d+)/i,
+    /\/reel\/(pfbid[\w-]+|\d+)/i,
+    /\/reels\/(pfbid[\w-]+|\d+)/i,
   ];
   for (const re of patterns) {
     const m = url.match(re);
@@ -252,7 +254,7 @@ export const fetchFacebookPostContent = createServerFn({ method: "POST" })
     const finalUrl = await resolveUrl(data.url);
     const slugFromUrl = extractFacebookPageName(finalUrl);
     const slugFromAccount = pageKey(data.pageName);
-    const isShareLink = /facebook\.com\/share\/p\//i.test(finalUrl);
+    const isShareLink = /facebook\.com\/share\/[pv]\//i.test(finalUrl);
 
     const scraped = await scrapeOg(finalUrl);
 

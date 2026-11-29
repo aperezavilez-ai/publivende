@@ -46,6 +46,7 @@ function errorMessage(err: unknown) {
 
 const fuenteSchema = z.object({
   tipo: z.enum(["link", "tema", "libre"]),
+  negocio: z.string().optional(),
   url: z.string().optional(),
   titulo: z.string().optional(),
   texto: z.string().optional(),
@@ -72,10 +73,26 @@ const weekSchema = z.object({
   comunidades: z.number(),
   slots: z.array(slotSchema),
   nota: z.string().optional(),
+  detecto: z.string().optional(),
   redesElegidas: z.array(z.string()).optional(),
 });
 
-const draftSchema = z.object({ semanas: z.array(weekSchema) });
+const propuestaSchema = z.object({
+  fuente: fuenteSchema,
+  semana: z.number(),
+  publicarAhora: z.boolean(),
+  semanaPlan: weekSchema,
+  dias: z.array(z.number()),
+  hora: z.number(),
+  origenHorario: z.enum(["historial", "plantilla", "tuyo"]),
+  redesElegidas: z.array(z.string()).optional(),
+  nivel: z.enum(["local", "estatal", "nacional", "global"]),
+});
+
+const draftSchema = z.object({
+  semanas: z.array(weekSchema),
+  propuesta: propuestaSchema.nullable().optional(),
+});
 
 function nichoDefectoDe(user: DbUser) {
   return inferNichoFromText(`${user.nombreNegocio ?? ""} ${user.descripcionNegocio ?? ""}`);
@@ -183,7 +200,10 @@ export const planChatFn = createServerFn({ method: "POST" })
       // el cerebro pone la voz del estratega sobre esos hechos. Si la IA
       // no está disponible, la respuesta mecánica se entrega tal cual.
       let respuestaFinal = result.respuesta;
-      if (isRealAIEnabled()) {
+      // El plan de accion y su desenlace van EXACTOS: la voz del
+      // cerebro no reescribe lo que Luis debe aprobar palabra por
+      // palabra (dias, horas, textos).
+      if (isRealAIEnabled() && !result.respuestaExacta) {
         try {
           const quota = await boostQuota(user);
           const totalDraft = result.draft.semanas.reduce((acc, w) => acc + w.slots.length, 0);
@@ -230,6 +250,7 @@ export const planChatFn = createServerFn({ method: "POST" })
         respuesta: respuestaFinal,
         draft: result.draft,
         publicarAhora: result.publicarAhora ?? null,
+        copyAprobado: result.copyAprobado ?? null,
       };
     } catch (err) {
       return { ok: false as const, error: errorMessage(err) };
@@ -249,6 +270,7 @@ export const publishNowFn = createServerFn({ method: "POST" })
       fuente: fuenteSchema,
       tzOffsetMin: z.number(),
       casa: z.boolean(),
+      copyAprobado: z.string().optional(),
     }),
   )
   .handler(async ({ data }) => {
@@ -265,6 +287,18 @@ export const publishNowFn = createServerFn({ method: "POST" })
         }
       }
       const fuente = data.fuente as PlanFuente;
+      // [VIDEO REAL O NADA — 2026-11-29] Si el link es un video y en
+      // la captacion solo llego su portada, publicar seria mentir:
+      // saldria como foto en FB/IG y TikTok/YouTube quedarian fuera
+      // en silencio (paso dos veces en vivo). Se detiene y se dice.
+      const urlEsVideo = /\/(reel|reels|videos|share\/v)\b/i.test(fuente.url ?? "");
+      if (fuente.tipo === "link" && !fuente.video && (fuente.mediaTipo === "video" || urlEsVideo)) {
+        return {
+          ok: false as const,
+          error:
+            "Este link es un VIDEO, pero en la captación solo llegó su portada (foto): no lo voy a publicar como foto ni dejar fuera TikTok y YouTube. Vuelve a pegar el link del Reel (en Facebook: Compartir → Copiar enlace) para captar el video real; si Facebook sigue sin entregarlo, publica el video primero en la Página de Publivende y pega ese link.",
+        };
+      }
       const prep = await preparePublishNow({
         user,
         fuente,
@@ -272,6 +306,7 @@ export const publishNowFn = createServerFn({ method: "POST" })
         tzOffsetMin: data.tzOffsetMin,
         now: new Date(),
         nichoDefecto: nichoDefectoDe(user),
+        copyPrevio: data.copyAprobado,
       });
       const res = await publishForUser({
         userId: user.id,
@@ -305,7 +340,13 @@ export const publishNowFn = createServerFn({ method: "POST" })
         await createBoostRequest(user.id, postId);
       }
       const programados = await listPlannedPosts(user.id);
-      return { ok: true as const, postId: postId ?? null, redes: prep.redes, programados };
+      return {
+        ok: true as const,
+        postId: postId ?? null,
+        redes: prep.redes,
+        superficies: res.surfaces.map((s) => ({ red: s.red, ok: s.ok, error: s.error ?? null })),
+        programados,
+      };
     } catch (err) {
       return { ok: false as const, error: errorMessage(err) };
     }

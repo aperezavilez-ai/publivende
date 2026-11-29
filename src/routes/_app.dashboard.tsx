@@ -53,6 +53,7 @@ interface Mensaje {
 }
 
 const DRAFT_KEY = (casa: boolean) => `plan-ia-draft-v1:${casa ? "casa" : "mio"}`;
+const VISTA_KEY = (casa: boolean) => `plan-ia-vista-v1:${casa ? "casa" : "mio"}`;
 
 function emptyDraftClient(): PlanDraft {
   return {
@@ -102,13 +103,22 @@ const REDES_OFICIALES = [
 ] as const;
 
 function fuenteDesdeMeta(meta: SourceMetadata): PlanFuente {
+  // Un «video» cuya URL es .jpg/.png es la PORTADA, no el video: se
+  // etiqueta como imagen de apoyo y mediaTipo «video», para que la
+  // compuerta de publicacion detenga el engano en vez de publicar
+  // una foto creyendo que es video.
+  const archivo = meta.mediaUrl ?? "";
+  const pareceImagen = /\.(jpe?g|png|webp|gif)(\?|$)/i.test(archivo);
+  const videoReal =
+    meta.mediaType === "video" && archivo && !pareceImagen ? archivo : undefined;
   return {
     tipo: "link",
+    negocio: meta.pageName || undefined,
     url: meta.url,
     titulo: meta.title,
     texto: meta.originalCaption || meta.linkDescription || "",
-    imagen: meta.mediaType !== "video" && meta.mediaUrl ? meta.mediaUrl : undefined,
-    video: meta.mediaType === "video" ? meta.mediaUrl : undefined,
+    imagen: videoReal ? undefined : archivo || undefined,
+    video: videoReal,
     mediaTipo: meta.mediaType === "video" ? "video" : meta.mediaUrl ? "imagen" : "texto",
   };
 }
@@ -139,6 +149,7 @@ function CabinaDifusion() {
   const [enviando, setEnviando] = useState(false);
   const [programando, setProgramando] = useState(false);
   const [publicando, setPublicando] = useState(false);
+  const [progreso, setProgreso] = useState<{ pct: number; texto: string } | null>(null);
   const [fuenteActual, setFuenteActual] = useState<SourceMetadata | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const tzOffsetMin = new Date().getTimezoneOffset();
@@ -187,7 +198,35 @@ function CabinaDifusion() {
     } catch {
       setDraft(emptyDraftClient());
     }
+    // [VISTA PERSISTENTE] La vista previa del link y el chat TAMBIEN
+    // sobreviven al refrescar la pagina (antes se borraban y solo
+    // quedaba el mes: reclamo de Luis, 2026-11-29).
+    try {
+      const vista = localStorage.getItem(VISTA_KEY(casa));
+      if (vista) {
+        const v = JSON.parse(vista) as {
+          fuenteActual: SourceMetadata | null;
+          mensajes: Mensaje[];
+        };
+        if (v.fuenteActual) setFuenteActual(v.fuenteActual);
+        if (Array.isArray(v.mensajes) && v.mensajes.length) setMensajes(v.mensajes);
+      }
+    } catch {
+      /* la vista vive en memoria si el navegador no deja leer */
+    }
   }, [casa]);
+
+  useEffect(() => {
+    if (!fuenteActual && mensajes.length === 0) return;
+    try {
+      localStorage.setItem(
+        VISTA_KEY(casa),
+        JSON.stringify({ fuenteActual, mensajes: mensajes.slice(-30) }),
+      );
+    } catch {
+      /* sin persistencia si el navegador no deja guardar */
+    }
+  }, [fuenteActual, mensajes, casa]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -202,27 +241,46 @@ function CabinaDifusion() {
     }
   }
 
-  async function ejecutarPublicacion(fuente: PlanFuente) {
+  async function ejecutarPublicacion(fuente: PlanFuente, copyAprobado?: string) {
     const token = getSessionToken();
     if (!token) return;
     setPublicando(true);
+    setProgreso({ pct: 2, texto: "Preparando tu publicación…" });
+    const iv = setInterval(() => {
+      setProgreso((p) => {
+        if (!p || p.pct >= 100) return p;
+        const next = Math.min(92, p.pct + Math.max(1, (92 - p.pct) * 0.08));
+        return {
+          pct: next,
+          texto: next < 40 ? "Preparando el medio…" : "Publicando en las cuentas oficiales…",
+        };
+      });
+    }, 250);
     try {
-      const res = await publishNowFn({ data: { token, fuente, tzOffsetMin, casa } });
+      const res = await publishNowFn({ data: { token, fuente, tzOffsetMin, casa, copyAprobado } });
       if (!res.ok) {
+        setProgreso(null);
         setMensajes((m) => [...m, { rol: "ia", texto: `No salió: ${res.error}` }]);
         return;
       }
+      setProgreso({ pct: 100, texto: "Publicación completada" });
+      setTimeout(() => setProgreso(null), 1800);
       setPanel((p) => (p ? { ...p, programados: res.programados } : p));
-      setMensajes((m) => [
-        ...m,
-        {
-          rol: "ia",
-          texto: `¡Listo! Ya salió en vivo en ${res.redes.join(", ")} por las cuentas oficiales de PubliVende. Quedó registrado abajo, en tu mes. ¿Seguimos con otra publicación?`,
-        },
-      ]);
+      const sup = res.superficies ?? [];
+      const okRedes = sup.filter((s) => s.ok).map((s) => s.red);
+      const malRedes = sup.filter((s) => !s.ok);
+      const textoRes = sup.length
+        ? `Resultado real, red por red: salió en ${okRedes.join(", ") || "ninguna"}.` +
+          (malRedes.length
+            ? ` No salió en: ${malRedes.map((s) => `${s.red}${s.error ? ` (${s.error})` : ""}`).join(", ")}.`
+            : " Todas las redes lo recibieron.") +
+          " Quedó registrado abajo, en tu mes."
+        : `¡Listo! Ya salió en vivo en ${res.redes.join(", ")} por las cuentas oficiales de PubliVende. Quedó registrado abajo, en tu mes.`;
+      setMensajes((m) => [...m, { rol: "ia", texto: textoRes }]);
       toast.success("Publicado en las cuentas oficiales");
       loadPanel();
     } finally {
+      clearInterval(iv);
       setPublicando(false);
     }
   }
@@ -244,7 +302,10 @@ function CabinaDifusion() {
       persistDraft(res.draft as PlanDraft);
       setMensajes((m) => [...m, { rol: "ia", texto: res.respuesta }]);
       if (res.publicarAhora) {
-        await ejecutarPublicacion(res.publicarAhora as PlanFuente);
+        await ejecutarPublicacion(
+          res.publicarAhora as PlanFuente,
+          (res as { copyAprobado?: string | null }).copyAprobado ?? undefined,
+        );
       }
     } finally {
       setEnviando(false);
@@ -261,7 +322,14 @@ function CabinaDifusion() {
     const urlMatch = texto.match(/https?:\/\/[^\s)]+/i);
     if (urlMatch) {
       try {
-        const meta = await fetchMetadataFromLink(urlMatch[0]);
+        // SIN estas opciones la captacion NUNCA entra a la Graph API
+        // y Facebook solo entrega la portada: el video se perdia.
+        const fbCanal = panel?.channels.find((c) => c.red === "facebook");
+        const meta = await fetchMetadataFromLink(urlMatch[0], {
+          facebookConnected: !!fbCanal,
+          facebookPageName: fbCanal?.nombre,
+          facebookToken: "session",
+        });
         setFuenteActual(meta);
         fuenteImportada = fuenteDesdeMeta(meta);
       } catch {
@@ -613,6 +681,101 @@ function CabinaDifusion() {
         </Card>
       )}
 
+      {/* Avance de publicacion: la barra que pidio Luis, 0 a 100% */}
+      {progreso && (
+        <Card className="mt-4 p-4">
+          <div className="mb-2 flex items-center justify-between text-xs">
+            <span>{progreso.texto}</span>
+            <span className="font-semibold">{Math.round(progreso.pct)}%</span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+            <div
+              className="h-full rounded-full bg-primary transition-all duration-300"
+              style={{ width: `${progreso.pct}%` }}
+            />
+          </div>
+        </Card>
+      )}
+
+      {/* [PLAN DE ACCION] La propuesta de la IA, a la vista y en
+          espera: NADA de esto esta programado ni publicado hasta
+          que Luis lo apruebe con los botones o en el chat. */}
+      {draft.propuesta && (
+        <Card className="mt-4 border-2 border-primary/60 p-4">
+          <p className="text-sm font-semibold">
+            Plan de acción — esperando tu aprobación (nada se ha{" "}
+            {draft.propuesta.publicarAhora ? "publicado" : "programado"})
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {draft.propuesta.fuente.negocio || "Tu negocio"} ·{" "}
+            {draft.propuesta.semanaPlan.detecto ?? ""} · Nivel {draft.propuesta.nivel} ·{" "}
+            {draft.propuesta.origenHorario === "tuyo"
+              ? "días y hora puestos por ti"
+              : draft.propuesta.origenHorario === "historial"
+                ? "días y hora de tu historial medido"
+                : "días y hora de la plantilla inicial (aún sin historial medido)"}
+          </p>
+          <div className="mt-3 space-y-2">
+            {draft.propuesta.semanaPlan.slots.map((s, i) => (
+              <div key={i} className="rounded-md bg-muted/50 p-3 text-xs">
+                <p className="font-medium">
+                  {new Date(s.fecha).toLocaleString("es-MX", {
+                    weekday: "long",
+                    day: "numeric",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}{" "}
+                  — sale en: {s.redes.join(", ")}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap">{s.copy}</p>
+              </div>
+            ))}
+          </div>
+          {draft.propuesta.semanaPlan.nota && (
+            <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+              {draft.propuesta.semanaPlan.nota}
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={enviando || publicando}
+              onClick={() =>
+                void hablarConIa(
+                  draft.propuesta!.publicarAhora ? "publícalo ya" : "sí, prográmalo",
+                  null,
+                )
+              }
+            >
+              {draft.propuesta.publicarAhora ? "Sí, publicar ahora" : "Sí, programar así"}
+            </Button>
+            {!draft.propuesta.publicarAhora && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={enviando || publicando}
+                onClick={() => void hablarConIa("publícalo ya", null)}
+              >
+                Publicar ahora
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={enviando}
+              onClick={() => void hablarConIa("cancela el plan", null)}
+            >
+              Descartar
+            </Button>
+          </div>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            O corrígelo en el chat: «los martes y jueves a las 18:00», «sin tiktok», «a nivel
+            local»…
+          </p>
+        </Card>
+      )}
+
       {/* Nivel de alcance: las 4 opciones, en horizontal */}
       <Card className="mt-6 p-4">
         <div className="mb-2 flex items-center gap-2 text-sm font-semibold">
@@ -714,6 +877,9 @@ function CabinaDifusion() {
                     <p className="mt-1 text-xs">
                       Nivel {w.nivel} · sale por la Red oficial de PubliVende
                     </p>
+                    {w.detecto && (
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">Giro: {w.detecto}</p>
+                    )}
                     <ul className="mt-1.5 space-y-1">
                       {w.slots.map((s, i) => (
                         <li key={i} className="text-xs text-muted-foreground">

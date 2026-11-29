@@ -352,6 +352,45 @@ Reglas: gancho fuerte en la primera línea (máximo 110 caracteres), máximo 700
  * llamada a la acción. No inventa precios ni cifras que el cliente no
  * haya puesto en su texto.
  */
+/**
+ * [DETECCION REAL DE NICHO — 2026-11-29] Clasificacion SEMANTICA del
+ * giro de un negocio: entiende que «La Casa de los Cool-ichis» es
+ * comida aunque ninguna palabra clave lo diga. Devuelve la clave del
+ * nicho o null si ni la IA lo puede ubicar (nada de adivinar).
+ */
+export async function classifyNicheOpenAI(input: {
+  negocio: string;
+  texto: string;
+  opciones: Array<{ key: string; nombre: string }>;
+}): Promise<string | null> {
+  const ai = getClient();
+  const res = await ai.chat.completions.create({
+    model: getMeaiModel(),
+    temperature: 0,
+    max_tokens: 20,
+    messages: [
+      {
+        role: "system",
+        content:
+          "Clasificas negocios mexicanos en UN nicho de mercado. Respondes SOLO con la clave exacta del nicho, sin explicaciones ni puntuacion.",
+      },
+      {
+        role: "user",
+        content:
+          `Nichos posibles (clave: nombre):\n${input.opciones.map((o) => `${o.key}: ${o.nombre}`).join("\n")}\n` +
+          `general: Negocios locales (cuando no encaja en ninguno)\n\n` +
+          `Negocio: ${input.negocio || "(sin nombre)"}\n` +
+          `Texto de su publicacion: ${(input.texto || "").slice(0, 800)}\n\nClave:`,
+      },
+    ],
+  });
+  const raw = (res.choices[0]?.message?.content ?? "").trim().toLowerCase();
+  const found = input.opciones.find((o) => raw.includes(o.key));
+  if (found) return found.key;
+  if (raw.includes("general")) return "general";
+  return null;
+}
+
 export async function generateDifusionPostOpenAI(input: {
   negocio: string;
   nicho: string;

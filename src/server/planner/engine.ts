@@ -4,7 +4,7 @@ import type { DbUser } from "@/server/db/schema";
 import { isRealAIEnabled } from "@/server/config";
 import { listHubChannels, listOfficialOAuthChannels } from "@/server/red/channels";
 import { publishForUser } from "@/server/publish/service";
-import { generateDifusionPostOpenAI, generateHubPostOpenAI, generatePostImageOpenAI } from "@/server/ai/openai";
+import { classifyNicheOpenAI, generateDifusionPostOpenAI, generateHubPostOpenAI, generatePostImageOpenAI } from "@/server/ai/openai";
 import { ensurePublicMediaUrl, stageDataUrlMedia } from "@/server/publish/host-media";
 import { redAcceptsMedia } from "@/lib/red/limits";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
@@ -43,6 +43,10 @@ export const PUBLIVENDE_URL = "https://publivende.mx";
 
 export interface PlanFuente {
   tipo: "link" | "tema" | "libre";
+  /** Nombre del negocio dueño del link (la pagina que lo publico).
+   * Antes se perdia al importar y TODO salia a nombre del negocio
+   * registrado del usuario: por eso un link de comida «era» tatuajes. */
+  negocio?: string;
   url?: string;
   titulo?: string;
   texto?: string;
@@ -72,10 +76,30 @@ export interface PlanWeek {
   slots: PlanSlot[];
   /** Aviso de la IA: qué falta para que la semana salga en más redes. */
   nota?: string;
+  /** Como se detecto el giro de esta semana (declarado en la tarjeta). */
+  detecto?: string;
 }
 
 export interface PlanDraft {
   semanas: PlanWeek[];
+  /** [PLAN DE ACCION — regla de Luis, 2026-11-29] Lo que la IA
+   * propone y AUN no se programa ni se publica: espera su si. */
+  propuesta?: PlanPropuesta | null;
+}
+
+/** El plan de accion: analisis + semana ya armada tal cual se
+ * propone. Si Luis lo aprueba, se programa EXACTAMENTE esto
+ * (mismos textos, mismos dias): lo que ve es lo que sale. */
+export interface PlanPropuesta {
+  fuente: PlanFuente;
+  semana: number;
+  publicarAhora: boolean;
+  semanaPlan: PlanWeek;
+  dias: number[];
+  hora: number;
+  origenHorario: "historial" | "plantilla" | "tuyo";
+  redesElegidas?: Red[];
+  nivel: NivelAlcance;
 }
 
 export function emptyDraft(): PlanDraft {
@@ -182,6 +206,39 @@ export interface ChatIntent {
   hoy: boolean;
   redesSolo?: Red[];
   redesFuera?: Red[];
+  nuevoPlan: boolean;
+  /** [PLAN DE ACCION] Su palabra sobre la propuesta en espera. */
+  aprobar: boolean;
+  cancelarPropuesta: boolean;
+  horario?: { dias?: number[]; hora?: number };
+}
+
+/** Dias y hora DICHOS por el usuario: «los martes y jueves a las
+ * 18:00», «el domingo 9 am». Su autoridad sobre el horario por fin
+ * existe como orden del chat. Pura. */
+export function horarioDeTexto(texto: string): { dias?: number[]; hora?: number } | undefined {
+  const t = ` ${norm(texto)} `;
+  const idx: Record<string, number> = {
+    lunes: 0, martes: 1, miercoles: 2, jueves: 3, viernes: 4, sabado: 5, domingo: 6,
+  };
+  const diasSet = new Set<number>();
+  const diaRe = /\b(lunes|martes|miercoles|jueves|viernes|sabado|domingo)s?\b/g;
+  let m: RegExpExecArray | null;
+  while ((m = diaRe.exec(t))) diasSet.add(idx[m[1]]);
+  let hora: number | undefined;
+  const hm =
+    t.match(/\b(\d{1,2})(?::(\d{2}))?\s*(am|pm)\b/) ??
+    t.match(/\ba las\s+(\d{1,2})(?::(\d{2}))?\b/) ??
+    t.match(/\b(\d{1,2}):(\d{2})\b/);
+  if (hm) {
+    let h = Number(hm[1]);
+    if (hm[3] === "pm" && h < 12) h += 12;
+    if (hm[3] === "am" && h === 12) h = 0;
+    if (h >= 0 && h <= 23) hora = h;
+  }
+  const dias = diasSet.size ? [...diasSet].sort((a, b) => a - b) : undefined;
+  if (!dias && hora === undefined) return undefined;
+  return { dias, hora };
 }
 
 /** Redes nombradas en el mensaje: «solo en facebook e instagram», «sin tiktok». */
@@ -226,6 +283,15 @@ export function parseChatIntent(texto: string): ChatIntent {
       /\b(publica|comparte|compartir|publicar|difunde|difundir|sube|subir)\w*\b[^.]*\b(ya|ahora|de una vez|en este momento)\b/.test(t) ||
       /\b(publicalo|compartelo|difundelo|subelo)\b/.test(t),
     hoy: /\bhoy\b/.test(t),
+    nuevoPlan:
+      /\bnuevo plan\b|\bplan nuevo\b|\bempieza de cero\b|\bempezar de cero\b|\botro negocio\b|\bnuevo negocio\b|\bborra el plan\b|\breinicia\w*\b/.test(t),
+    aprobar:
+      texto.trim().length <= 80 &&
+      /\b(si|aprobado|aprobada|de acuerdo|hazlo|adelante|confirmo|programalo|va|sale|ok|okay|perfecto|procede)\b/.test(t),
+    cancelarPropuesta:
+      /\b(cancela|cancelar|descarta|descartar|dejalo|olvidalo|no lo quiero)\b/.test(t) ||
+      texto.trim().toLowerCase() === "no",
+    horario: horarioDeTexto(texto),
     ...redesDeTexto(t),
   };
 }
@@ -840,6 +906,48 @@ export function instanteHoy(now: Date, tzOffsetMin: number): Date | undefined {
   return cand;
 }
 
+/**
+ * [DETECCION REAL — 2026-11-29] El giro de una fuente se detecta en
+ * dos pisos y se DECLARA de cual salio: (1) palabras clave de su
+ * publicacion; (2) si no hay senal, la IA clasifica semanticamente
+ * (entiende «Cool-ichis» = comida sinaloense). Si ninguno lo ubica,
+ * queda «general» honesto — JAMAS el giro del perfil del usuario
+ * para un link ajeno, que era el veneno que tatuaba todo.
+ */
+export async function detectarNicho(
+  fuente: PlanFuente,
+  nichoDefecto: NichoKey,
+): Promise<{ nicho: NichoKey; via: string }> {
+  if (fuente.tipo === "link") {
+    const det = inferNichoFromText(
+      `${fuente.negocio ?? ""} ${fuente.titulo ?? ""} ${fuente.texto ?? ""}`,
+    );
+    if (det !== "general") return { nicho: det, via: "las palabras de su publicacion" };
+    if (isRealAIEnabled()) {
+      try {
+        const key = await classifyNicheOpenAI({
+          negocio: fuente.negocio || fuente.titulo || "",
+          texto: fuente.texto || fuente.titulo || "",
+          opciones: NICHO_CATALOG.map((n) => ({ key: n.id, nombre: n.nombre })),
+        });
+        if (key && key !== "general") {
+          return { nicho: key as NichoKey, via: "el analisis de la IA" };
+        }
+      } catch {
+        /* sin IA disponible: general honesto */
+      }
+    }
+    return { nicho: "general", via: "sin senal suficiente en su publicacion" };
+  }
+  if (fuente.tipo === "tema") {
+    const inferred = inferNichoFromText(fuente.tema ?? "");
+    return inferred !== "general"
+      ? { nicho: inferred, via: "las palabras del tema" }
+      : { nicho: nichoDefecto, via: "el giro de tu negocio registrado" };
+  }
+  return { nicho: nichoDefecto, via: "el giro de tu negocio registrado" };
+}
+
 export async function buildWeek(opts: {
   fuente: PlanFuente;
   negocio?: string;
@@ -859,15 +967,9 @@ export async function buildWeek(opts: {
 }): Promise<PlanWeek> {
   const { semana, nivel, now, tzOffsetMin, channels, aprendizaje, casa } = opts;
   let fuente = opts.fuente;
-  let nicho: NichoKey;
-  if (fuente.tipo === "link") {
-    nicho = inferNichoFromText(`${fuente.titulo ?? ""} ${fuente.texto ?? ""}`);
-  } else if (fuente.tipo === "tema") {
-    const inferred = inferNichoFromText(fuente.tema ?? "");
-    nicho = inferred !== "general" ? inferred : opts.nichoDefecto;
-  } else {
-    nicho = opts.nichoDefecto;
-  }
+  const detec = await detectarNicho(fuente, opts.nichoDefecto);
+  const nicho: NichoKey = detec.nicho;
+  const detecto = `${nicheNombre(nicho)} — detectado por ${detec.via}`;
 
   // Sin imagen ni video, la IA genera la imagen del post (marca + nicho).
   let imagenGenerada = false;
@@ -932,6 +1034,14 @@ export async function buildWeek(opts: {
   } else if (mediaTipo === "imagen") {
     nota = "Con imagen sale en Facebook e Instagram. Si tienes el video, entra también a TikTok y YouTube.";
   }
+  if (
+    fuente.tipo === "link" &&
+    !fuente.video &&
+    (fuente.mediaTipo === "video" || /\/(reel|reels|share\/v)\b/i.test(fuente.url ?? ""))
+  ) {
+    nota =
+      "Ojo: este link es un video, pero en la captación solo llegó su portada. Así saldría como FOTO en Facebook e Instagram y NO saldría en TikTok ni YouTube. Vuelve a pegar el link para captar el video real.";
+  }
   if (!slots.length) {
     nota = "Esta semana ya no tiene días disponibles por delante; mueve el contenido a la siguiente semana.";
   }
@@ -947,6 +1057,7 @@ export async function buildWeek(opts: {
     comunidades: alcance.comunidades,
     slots,
     nota,
+    detecto,
   };
 }
 
@@ -1003,6 +1114,9 @@ export async function preparePublishNow(opts: {
   tzOffsetMin: number;
   now: Date;
   nichoDefecto: NichoKey;
+  /** El texto que Luis YA aprobo en el plan de accion: sale ese,
+   * no uno regenerado. */
+  copyPrevio?: string;
 }): Promise<{
   copy: string;
   redes: Red[];
@@ -1052,7 +1166,7 @@ export async function preparePublishNow(opts: {
   const ranges = weekRanges(now, tzOffsetMin);
   const idx = ranges.findIndex((r) => now >= r.inicio && now <= r.fin);
   return {
-    copy: built.copy,
+    copy: opts.copyPrevio ?? built.copy,
     redes,
     nicho,
     mediaTipo,
@@ -1088,6 +1202,52 @@ export async function aplicarNivel(opts: {
   return draft;
 }
 
+
+/** El PLAN DE ACCION en palabras: analisis, propuesta con sus
+ * dias/horas y el POR QUE de ese horario, textos a la vista en la
+ * tarjeta. Nada de esto programa ni publica todavia. */
+export function planTexto(p: PlanPropuesta, tzOffsetMin: number, encabezado: string): string {
+  const w = p.semanaPlan;
+  const f = p.fuente;
+  const medio = f.video
+    ? "video real (el archivo si llego en la captacion)"
+    : f.mediaTipo === "video"
+      ? "un VIDEO, pero en la captacion solo llego su portada (foto): asi NO puede salir en TikTok ni YouTube"
+      : f.imagen || f.mediaTipo === "imagen"
+        ? "imagen"
+        : "solo texto";
+  const analisis =
+    f.tipo === "link"
+      ? `Analice tu link: es de ${f.negocio || "un negocio"} — giro ${w.detecto ?? nicheNombre(w.nicho)}. Medio: ${medio}.`
+      : `Tema: ${f.tema || "libre"} — giro ${w.detecto ?? nicheNombre(w.nicho)}. Medio: ${medio}.`;
+  const fechas = w.slots
+    .map((s) => {
+      const wall = new Date(new Date(s.fecha).getTime() - tzOffsetMin * 60000);
+      return `${diaNombre((wall.getUTCDay() + 6) % 7)} ${wall.getUTCDate()} a las ${wall.getUTCHours()}:00`;
+    })
+    .join(", ");
+  const porque =
+    p.origenHorario === "tuyo"
+      ? "Los dias y la hora los pusiste TU."
+      : p.origenHorario === "historial"
+        ? "Dias y hora salen de TU historial medido: son los dias en que tus publicaciones pasadas mejor respondieron."
+        : "Dias y hora de la PLANTILLA inicial (lunes, miercoles y viernes): aun no hay historial medido suficiente para aprender de el. Dime otros y los cambio.";
+  const alcanceTxt =
+    w.alcanceMax > 0
+      ? `Audiencia real: la Red oficial tiene ${formatAlcance(w.alcanceMax)} seguidores medidos (tarjeta de contabilidad).`
+      : "La Red oficial aun no tiene medicion de seguidores.";
+  const redes = (w.slots[0]?.redes ?? []).join(", ") || "ninguna red disponible";
+  const accion = p.publicarAhora ? "publicarlo AHORA" : `programarlo en la semana ${p.semana}`;
+  return (
+    `${encabezado} ${analisis} ` +
+    `Plan: ${accion} — sale ${fechas} en ${redes}, a nivel ${p.nivel}. ${porque} ${alcanceTxt} ` +
+    `El primer texto dice: «${(w.slots[0]?.copy ?? "").slice(0, 220)}» — los ${w.slots.length} textos completos estan en la tarjeta del plan, abajo. ` +
+    (w.nota ? `${w.nota} ` : "") +
+    `NADA se ha ${p.publicarAhora ? "publicado" : "programado"} todavia. Di «si» y se ${p.publicarAhora ? "publica" : "programa"} tal cual lo ves; ` +
+    `corrigelo en el chat («los martes y jueves a las 18:00», «sin tiktok») o di «cancela» y se descarta.`
+  );
+}
+
 export async function applyChatMessage(opts: {
   user: DbUser;
   draft: PlanDraft;
@@ -1100,7 +1260,16 @@ export async function applyChatMessage(opts: {
   aprendizaje: Aprendizaje;
   channels: PlannerChannel[];
   nichoDefecto: NichoKey;
-}): Promise<{ respuesta: string; draft: PlanDraft; publicarAhora?: PlanFuente }> {
+}): Promise<{
+  respuesta: string;
+  draft: PlanDraft;
+  publicarAhora?: PlanFuente;
+  /** La respuesta es el plan o su desenlace: va EXACTA, sin que la
+   * voz del cerebro la reescriba. */
+  respuestaExacta?: boolean;
+  /** El texto aprobado en el plan, para publicar ese y no otro. */
+  copyAprobado?: string;
+}> {
   const { user, mensaje, tzOffsetMin, now, casa, aprendizaje, channels, nichoDefecto } = opts;
   const draft: PlanDraft = JSON.parse(JSON.stringify(opts.draft)) as PlanDraft;
   if (!draft.semanas?.length) Object.assign(draft, emptyDraft());
@@ -1117,6 +1286,110 @@ export async function applyChatMessage(opts: {
       respuesta: `Listo, la semana ${intent.semana} quedó vacía. ¿Qué ponemos ahí? ${cuotaTxt}`,
       draft,
     };
+  }
+
+  // [PLAN DE ACCION — ciclo de vida] Hay una propuesta esperando la
+  // palabra de Luis y este mensaje NO trae material nuevo: el manda.
+  const traeFuenteNueva = !!opts.fuenteImportada || !!intent.url || !!intent.mismo || !!intent.libre || !!opts.mediaUrl;
+  if (draft.propuesta && !traeFuenteNueva) {
+    const P = draft.propuesta;
+    if (intent.cancelarPropuesta) {
+      draft.propuesta = null;
+      const cuotaTxt = await lineaCuota(user, draft, casa);
+      return {
+        respuesta: `Plan descartado: no se programo ni se publico nada de ${P.fuente.negocio || "ese material"}. Tu mes queda como estaba. ${cuotaTxt}`,
+        draft,
+        respuestaExacta: true,
+      };
+    }
+    if (intent.publicarAhora || (intent.aprobar && P.publicarAhora)) {
+      const copyAprobado = P.semanaPlan.slots[0]?.copy;
+      draft.propuesta = null;
+      return {
+        respuesta:
+          "Aprobado por ti: sale ahora mismo en las cuentas oficiales, con el texto exacto del plan que viste.",
+        draft,
+        publicarAhora: P.fuente,
+        copyAprobado,
+        respuestaExacta: true,
+      };
+    }
+    if (intent.aprobar) {
+      const idx = draft.semanas.findIndex((w) => w.semana === P.semana);
+      if (idx >= 0) draft.semanas[idx] = P.semanaPlan;
+      draft.propuesta = null;
+      const cuotaTxt = await lineaCuota(user, draft, casa);
+      return {
+        respuesta:
+          `Aprobado y programado: la semana ${P.semana} quedo tal cual la viste en el plan ` +
+          `(${P.semanaPlan.slots.length} publicacion(es), giro ${nicheNombre(P.semanaPlan.nicho)}). ` +
+          `Cuando quieras, pulsa «Programar plan» y todo sale solo a su hora. ${cuotaTxt}`,
+        draft,
+        respuestaExacta: true,
+      };
+    }
+    if (intent.horario || intent.redesSolo || intent.redesFuera) {
+      const dias = intent.horario?.dias ?? P.dias;
+      const hora = intent.horario?.hora ?? P.hora;
+      const origen = intent.horario ? ("tuyo" as const) : P.origenHorario;
+      let redesElegidas = intent.redesSolo ?? P.redesElegidas;
+      if (intent.redesFuera?.length) {
+        redesElegidas = (redesElegidas ?? channels.map((c) => c.red)).filter(
+          (r) => !intent.redesFuera!.includes(r),
+        );
+      }
+      const built = await buildWeek({
+        fuente: P.fuente,
+        negocio: P.fuente.negocio || user.nombreNegocio || undefined,
+        semana: P.semana,
+        nivel: P.nivel,
+        now,
+        tzOffsetMin,
+        ciudad: user.ciudad ?? "",
+        estado: "",
+        nichoDefecto,
+        channels,
+        aprendizaje: origen === "tuyo" ? { dias, hora, aprendido: false, resumen: null } : aprendizaje,
+        casa,
+        userId: user.id,
+        redesElegidas,
+      });
+      if (!built.slots.length) {
+        return {
+          respuesta: `Con ese cambio la semana ${P.semana} se queda sin dias disponibles (ya pasaron). El plan anterior sigue intacto, esperando tu decision.`,
+          draft,
+          respuestaExacta: true,
+        };
+      }
+      const P2: PlanPropuesta = { ...P, semanaPlan: built, dias, hora, origenHorario: origen, redesElegidas };
+      draft.propuesta = P2;
+      return {
+        respuesta: planTexto(P2, tzOffsetMin, "Plan corregido — sigue sin programarse nada:"),
+        draft,
+        respuestaExacta: true,
+      };
+    }
+    if (intent.nivel) {
+      const P2: PlanPropuesta = { ...P, nivel: intent.nivel, semanaPlan: { ...P.semanaPlan, nivel: intent.nivel } };
+      draft.propuesta = P2;
+      return {
+        respuesta: planTexto(P2, tzOffsetMin, "Plan corregido — sigue sin programarse nada:"),
+        draft,
+        respuestaExacta: true,
+      };
+    }
+    if (mensaje.trim().length <= 60) {
+      return {
+        respuesta:
+          `Tienes un plan esperando TU decision (semana ${P.semana}: ${P.fuente.negocio || nicheNombre(P.semanaPlan.nicho)}). ` +
+          `Nada se ha programado ni publicado. Di «si» para ${P.publicarAhora ? "publicarlo" : "programarlo"}, ` +
+          `dime otros dias y hora («los martes a las 18:00») o redes («sin tiktok») para corregirlo, o «cancela» para descartarlo.`,
+        draft,
+        respuestaExacta: true,
+      };
+    }
+    // Mensaje largo sin relacion con el plan: sigue el flujo normal
+    // y la propuesta nueva reemplaza a esta.
   }
 
   if (intent.publicarAhora) {
@@ -1139,6 +1412,47 @@ export async function applyChatMessage(opts: {
     if (opts.mediaUrl) {
       fuenteYa = { ...fuenteYa, imagen: opts.mediaUrl, mediaTipo: "imagen" };
     }
+    // [PLAN DE ACCION] Material NUEVO con «publicalo ya»: ni siquiera
+    // publicar es inmediato — primero el plan, con su analisis y su
+    // texto, y Luis lo aprueba. (Lo ya programado por el SI se
+    // publica directo: ya fue aprobado antes.)
+    const esMaterialNuevo = !!opts.fuenteImportada || !!intent.url;
+    if (esMaterialNuevo) {
+      const semanaP = draft.semanas.find((w) => !w.fuente)?.semana ?? 1;
+      const built = await buildWeek({
+        fuente: fuenteYa,
+        negocio: fuenteYa.negocio || user.nombreNegocio || undefined,
+        semana: semanaP,
+        nivel: semanaDe(semanaP).nivel ?? "nacional",
+        now,
+        tzOffsetMin,
+        ciudad: user.ciudad ?? "",
+        estado: "",
+        nichoDefecto,
+        channels,
+        aprendizaje,
+        casa,
+        userId: user.id,
+        instanteUnico: new Date(now),
+      });
+      const wall0 = new Date((built.slots[0]?.fecha ? new Date(built.slots[0].fecha) : now).getTime() - tzOffsetMin * 60000);
+      const P: PlanPropuesta = {
+        fuente: fuenteYa,
+        semana: semanaP,
+        publicarAhora: true,
+        semanaPlan: built,
+        dias: [(wall0.getUTCDay() + 6) % 7],
+        hora: wall0.getUTCHours(),
+        origenHorario: aprendizaje.aprendido ? "historial" : "plantilla",
+        nivel: built.nivel,
+      };
+      draft.propuesta = P;
+      return {
+        respuesta: planTexto(P, tzOffsetMin, "Antes de publicar, el plan de accion:"),
+        draft,
+        respuestaExacta: true,
+      };
+    }
     return {
       respuesta:
         "Perfecto: lo publico ahora mismo en las cuentas oficiales de PubliVende. Dame un momento…",
@@ -1154,8 +1468,8 @@ export async function applyChatMessage(opts: {
     const cuotaTxt = await lineaCuota(user, nuevo, casa);
     return {
       respuesta:
-        `Listo: todo tu mes queda a nivel ${intent.nivel} y recalcule el alcance de cada semana ` +
-        `con el banco de comunidades de ese nivel (lo ves en cada tarjeta). ${cuotaTxt}`,
+        `Listo: todo tu mes queda a nivel ${intent.nivel}; tu difusion sale a ese nivel ` +
+        `y la audiencia real es la de la Red oficial, medida en la tarjeta de contabilidad. ${cuotaTxt}`,
       draft: nuevo,
     };
   }
@@ -1173,6 +1487,13 @@ export async function applyChatMessage(opts: {
   else {
     const tema = limpiarTema(mensaje, intent.url);
     if (tema.length >= 4) fuente = { tipo: "tema", tema };
+  }
+
+  // [NEGOCIO NUEVO — 2026-11-29] «nuevo plan» con una fuente en la
+  // mano: el mes se reinicia para ESE negocio y su link abre la
+  // semana 1. Cambiar de empresa ya no convive con el plan viejo.
+  if (intent.nuevoPlan && (fuente || opts.fuenteImportada)) {
+    Object.assign(draft, emptyDraft());
   }
 
   let semanaObjetivo =
@@ -1206,6 +1527,28 @@ export async function applyChatMessage(opts: {
 
   if (!fuente || !semanaObjetivo) {
     const cuotaTxt = await lineaCuota(user, draft, casa);
+    // Hay link pero el mes esta lleno: NADA de pedir el material que
+    // ya trajo. La IA lo ANALIZA (negocio y giro detectados) y le da
+    // las dos salidas concretas.
+    if (fuente && !semanaObjetivo) {
+      const detec = await detectarNicho(fuente, nichoDefecto);
+      const negociosPlan = [
+        ...new Set(
+          draft.semanas.map((w) => w.fuente?.negocio).filter((n): n is string => !!n),
+        ),
+      ];
+      const choque =
+        fuente.negocio && negociosPlan.length && !negociosPlan.includes(fuente.negocio)
+          ? ` Tu mes actual es de ${negociosPlan.join(", ")}: este es OTRO negocio.`
+          : "";
+      return {
+        respuesta:
+          `Analice tu link: es de ${fuente.negocio || "un negocio"} — giro ${nicheNombre(detec.nicho)} (detectado por ${detec.via}). ` +
+          `Tu mes ya tiene las 4 semanas llenas.${choque} ` +
+          `Dime «nuevo plan» y armo el mes de este negocio desde cero, o toca la semana en la tarjeta de arriba para reemplazar solo esa. ${cuotaTxt}`,
+        draft,
+      };
+    }
     return {
       respuesta:
         `Para armar tus publicaciones necesito tu material: pégame el link de tu publicación (o dime el tema) y a qué semana va — o dime «publícalo ya» y sale de inmediato. ${cuotaTxt}`,
@@ -1217,7 +1560,9 @@ export async function applyChatMessage(opts: {
   const nivel = intent.nivel ?? week.nivel ?? "nacional";
   const buildArgs = {
     fuente,
-    negocio: user.nombreNegocio || undefined,
+    // El negocio del LINK manda: si el link es de otro negocio, los
+    // copies salen a SU nombre, no al del perfil del usuario.
+    negocio: fuente.negocio || user.nombreNegocio || undefined,
     nivel,
     now,
     tzOffsetMin,
@@ -1256,42 +1601,62 @@ export async function applyChatMessage(opts: {
       }
     }
   }
-  draft.semanas[draft.semanas.indexOf(semanaDe(semanaObjetivo))] = built;
-
-  const rangoTxt =
-    built.alcanceMax > 0
-      ? built.alcanceMax > 0 ? `alcance real de la Red: ${formatAlcance(built.alcanceMax)} seguidores medidos de las cuentas oficiales` : `la Red aun no tiene medicion de seguidores; se mide sola de las cuentas oficiales`
-      : "sin comunidades del banco para estimar alcance";
-  const detalleSlots = built.slots
-    .map((s) => {
-      const wall = new Date(new Date(s.fecha).getTime() - tzOffsetMin * 60000);
-      const dia = diaNombre((wall.getUTCDay() + 6) % 7);
-      return `${dia} ${wall.getUTCDate()} a las ${aprendizaje.hora}:00`;
-    })
-    .join(", ");
-  let respuesta =
-    `Semana ${semanaObjetivo} lista: ${nicheNombre(built.nicho)}, nivel ${nivel}, ${rangoTxt}.${rodada} ` +
-    (built.slots.length
-      ? `Sale ${detalleSlots} en ${(built.slots[0]?.redes ?? []).join(", ") || "ninguna red disponible"}.`
-      : "Sin días disponibles esta semana.") +
-    (built.nota ? ` ${built.nota}` : "");
-
+  // [PLAN DE ACCION] La semana ya armada NO se programa: se
+  // PROPONE. Queda en draft.propuesta, a la vista en su tarjeta,
+  // hasta que Luis diga «si» (o la corrija, o la cancele).
+  if (!built.slots.length) {
+    const cuotaTxt = await lineaCuota(user, draft, casa);
+    return {
+      respuesta:
+        `Analice tu link: es de ${fuente.negocio || "un negocio"} — giro ${built.detecto ?? nicheNombre(built.nicho)}. ` +
+        `Pero ninguna semana tiene dias disponibles por delante, asi que no hay plan que proponerte todavia. ${cuotaTxt}`,
+      draft,
+      respuestaExacta: true,
+    };
+  }
+  const diasUsados = [
+    ...new Set(
+      built.slots.map((sl) => {
+        const wall = new Date(new Date(sl.fecha).getTime() - tzOffsetMin * 60000);
+        return (wall.getUTCDay() + 6) % 7;
+      }),
+    ),
+  ].sort((a, b) => a - b);
+  const horaUsada =
+    intent.hoy && built.slots[0]
+      ? new Date(new Date(built.slots[0].fecha).getTime() - tzOffsetMin * 60000).getUTCHours()
+      : aprendizaje.hora;
+  const propuestaNueva: PlanPropuesta = {
+    fuente,
+    semana: semanaObjetivo,
+    publicarAhora: false,
+    semanaPlan: built,
+    dias: diasUsados,
+    hora: horaUsada,
+    origenHorario: aprendizaje.aprendido ? "historial" : "plantilla",
+    redesElegidas: buildArgs.redesElegidas,
+    nivel,
+  };
+  draft.propuesta = propuestaNueva;
+  let respuestaPlan = planTexto(
+    propuestaNueva,
+    tzOffsetMin,
+    rodada ? `Plan de accion (la semana pedida ya no tenia dias; te lo propongo en la siguiente con dias):` : "Plan de accion — nada esta programado todavia:",
+  );
   if (!casa) {
     const quota = await boostQuota(user);
-    const totalPlan = draft.semanas.reduce((acc, w) => acc + w.slots.length, 0);
+    const totalPlan =
+      draft.semanas.reduce((acc, w) => acc + w.slots.length, 0) + built.slots.length;
     if (quota.limite !== null) {
       const restantes = Math.max(0, quota.limite - quota.usados);
-      respuesta +=
+      respuestaPlan +=
         totalPlan > restantes
-          ? ` Ojo: tu plan tiene ${restantes} compartida(s) disponible(s) y el plan lleva ${totalPlan} posts — al programar entrarán los primeros ${restantes}.`
-          : ` Llevas ${totalPlan} post(s) en el plan; tu plan tiene ${restantes} compartida(s) disponible(s).`;
+          ? ` Ojo: tu plan tiene ${restantes} compartida(s) disponible(s) y con esta propuesta llevarias ${totalPlan} posts.`
+          : ` Tu plan tiene ${restantes} compartida(s) disponible(s).`;
     }
   }
+  return { respuesta: respuestaPlan, draft, respuestaExacta: true };
 
-  const siguiente = draft.semanas.find((w) => !w.fuente);
-  if (siguiente) respuesta += ` ¿Seguimos con la semana ${siguiente.semana}?`;
-  else respuesta += " Ya están las 4 semanas. Cuando quieras, pulsa «Programar plan» y todo sale solo a su hora.";
-  return { respuesta, draft };
 }
 
 /* ------------------------------------------------------------------ */
