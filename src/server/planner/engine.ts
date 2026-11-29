@@ -327,6 +327,7 @@ interface CommunityLike {
   tipoAlcance: string;
   estado: string;
   ciudad: string | null;
+  pais?: string | null;
   miembrosEstimados: number;
 }
 
@@ -336,17 +337,51 @@ export function filterCommunitiesByNivel<T extends CommunityLike>(
   ciudad: string,
   estado: string,
 ): T[] {
-  if (nivel === "nacional" || nivel === "global") return communities;
-  if (nivel === "estatal") {
-    const byEstado = communities.filter((c) => norm(c.estado) !== "" && norm(c.estado) === norm(estado));
-    if (byEstado.length) return byEstado;
-    return communities.filter((c) => c.tipoAlcance === "estatal");
+  // [ALCANCE MONOTONO — 2026-11-29] Los numeros no cuadraban en vivo:
+  // estatal daba 0 (el estado del usuario nunca llega y el banco del
+  // nicho puede no tener filas tipadas «estatal») y global empataba
+  // con nacional (ambos devolvian todo). Ahora los conjuntos son
+  // ACUMULATIVOS por construccion: local <= estatal <= nacional <=
+  // global, siempre. El estado del usuario se deriva del propio
+  // banco (las comunidades de su ciudad traen su estado).
+  const byCiudad = communities.filter(
+    (c) => norm(c.ciudad ?? "") !== "" && norm(c.ciudad ?? "") === norm(ciudad) && norm(ciudad) !== "",
+  );
+  const estadoDerivado =
+    norm(estado) !== ""
+      ? estado
+      : (byCiudad.find((c) => norm(c.estado) !== "" && norm(c.estado) !== "general")?.estado ?? "");
+  const byEstado = communities.filter(
+    (c) => norm(estadoDerivado) !== "" && norm(c.estado) === norm(estadoDerivado),
+  );
+  const setLocal = new Set<T>([
+    ...byCiudad,
+    ...communities.filter(
+      (c) => c.tipoAlcance === "local" && (byCiudad.includes(c) || byEstado.includes(c)),
+    ),
+  ]);
+  if (!setLocal.size) {
+    for (const c of communities.filter((c) => c.tipoAlcance === "local")) setLocal.add(c);
   }
-  const byCiudad = communities.filter((c) => norm(c.ciudad) !== "" && norm(c.ciudad) === norm(ciudad));
-  if (byCiudad.length) return byCiudad;
-  const byEstado = communities.filter((c) => norm(c.estado) !== "" && norm(c.estado) === norm(estado));
-  if (byEstado.length) return byEstado;
-  return communities.filter((c) => c.tipoAlcance === "local");
+  if (nivel === "local") return [...setLocal];
+  const setEstatal = new Set<T>([
+    ...setLocal,
+    ...byEstado,
+    ...communities.filter((c) => c.tipoAlcance === "estatal"),
+  ]);
+  if (nivel === "estatal") return [...setEstatal];
+  const setNacional = new Set<T>([
+    ...setEstatal,
+    ...communities.filter(
+      (c) =>
+        norm(c.pais ?? "mexico") === "mexico" ||
+        c.tipoAlcance === "local" ||
+        c.tipoAlcance === "estatal" ||
+        c.tipoAlcance === "nacional",
+    ),
+  ]);
+  if (nivel === "nacional") return [...setNacional];
+  return communities;
 }
 
 /** Alcance potencial estimado: misma fórmula del Cerebro (15%–35%). Pura. */
