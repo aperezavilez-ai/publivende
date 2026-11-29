@@ -48,6 +48,9 @@ export interface SourceMetadata {
   originalCaption: string;
   mediaUrl: string;
   mediaType: TipoPost;
+  /** Portada del video (su imagen): la publicacion se muestra
+   * completa como es, con su foto de portada y su video. */
+  coverUrl?: string;
   title?: string;
   /** Descripción OG del enlace (preview al compartir). */
   linkDescription?: string;
@@ -145,6 +148,7 @@ export async function fetchMetadataFromLink(
           originalCaption: graph.caption ?? "",
           mediaUrl: graph.videoUrl,
           mediaType: "video",
+          coverUrl: graph.imageUrl || undefined,
           fetchedFromLink: true,
           needsManualInput: false,
           pageName: graph.pageName ?? resolvedPageName,
@@ -274,6 +278,7 @@ export async function fetchMetadataFromLink(
       originalCaption: caption || previewDescription || (resolvedPageName ? `Contenido de ${resolvedPageName}` : ""),
       mediaUrl: video || image,
       mediaType: video ? "video" : isVideo ? "video" : "imagen",
+      coverUrl: video ? image : undefined,
       fetchedFromLink: useful,
       needsManualInput: !hasAll,
       fetchWarning: !hasAll

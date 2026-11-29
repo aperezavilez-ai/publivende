@@ -28,6 +28,10 @@ interface ImportedPostPreviewProps {
   caption: string;
   mediaUrl?: string;
   mediaType?: TipoPost;
+  /** Portada del video: la publicacion se ve como es en su red —
+   * su imagen con su video listo para reproducir, no una caja
+   * negra con un reproductor suelto. */
+  posterUrl?: string;
   /** Título OG del enlace compartido. */
   linkTitle?: string;
   /** Descripción OG del enlace compartido. */
@@ -44,6 +48,7 @@ export function ImportedPostPreview({
   caption,
   mediaUrl,
   mediaType = "imagen",
+  posterUrl,
   linkTitle,
   linkDescription,
   linkUrl,
@@ -105,7 +110,13 @@ export function ImportedPostPreview({
       </div>
 
       {showMedia && mediaType === "video" && (
-        <video src={displayUrl} controls className={`w-full ${compact ? "max-h-48" : ""} object-cover bg-black`} />
+        <video
+          src={displayUrl}
+          poster={posterUrl || undefined}
+          preload="metadata"
+          controls
+          className={`w-full ${compact ? "max-h-48" : ""} object-cover bg-black`}
+        />
       )}
 
       {showMedia && mediaType !== "video" && (

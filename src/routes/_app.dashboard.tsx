@@ -628,6 +628,7 @@ function CabinaDifusion() {
               caption={fuenteActual.originalCaption || ""}
               mediaUrl={fuenteActual.mediaUrl}
               mediaType={fuenteActual.mediaType}
+              posterUrl={fuenteActual.coverUrl}
               linkTitle={fuenteActual.title}
               linkDescription={fuenteActual.linkDescription}
               linkUrl={fuenteActual.url}

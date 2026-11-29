@@ -83,6 +83,7 @@ function extractPostId(url: string): string | null {
 
 interface GraphPost {
   id?: string;
+  from?: { id?: string; name?: string };
   message?: string;
   full_picture?: string;
   picture?: string;
@@ -135,7 +136,7 @@ function videoFromPost(post: GraphPost): string {
 }
 
 const POST_FIELDS =
-  "message,full_picture,picture,permalink_url,created_time,attachments{media{image,source},subattachments{media{image,source}},type,title,url}";
+  "from{id,name},message,full_picture,picture,permalink_url,created_time,attachments{media{image,source},subattachments{media{image,source}},type,title,url}";
 
 interface GraphPage {
   id: string;
@@ -183,12 +184,16 @@ async function fetchFromGraphApi(
       (p) => pageKey(p.name) === pageKey(connectedPageName) || p.name.toLowerCase().includes(connectedPageName.toLowerCase()),
     ) ?? pages[0];
 
+  // El negocio es el AUTOR del post (from.name de Graph), jamas una
+  // pagina adivinada: antes se sellaba el nombre de la pagina
+  // conectada o de la primera de la cuenta, y un Reel de La Casa de
+  // los Coolichis salio firmado «EditCore AI» (2026-11-29).
   const toResult = (post: GraphPost, pageName: string) => ({
     caption: post.message ?? "",
     imageUrl: imageFromPost(post),
     videoUrl: videoFromPost(post),
     title: post.message?.split("\n")[0]?.slice(0, 70),
-    pageName,
+    pageName: post.from?.name ?? pageName,
   });
 
   // 1) El post exacto del link, probando los tokens con acceso probable
