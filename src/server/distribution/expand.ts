@@ -145,59 +145,13 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
       }
     }
 
-    // B. Sincronización en Cuenta Personal del Usuario (Opcional - solo si es Fan Page válida)
-    const acc = await getFreshOAuthAccount(input.userId, red);
-    if (acc?.accessToken) {
-      const copy = input.copyPorRed?.[red] ?? input.copy;
-      const networkResults = await publishToNetworkMulti({
-        red,
-        accessToken: acc.accessToken,
-        pageId: acc.externalAccountId ?? undefined,
-        copy,
-        mediaUrl: publicMedia || input.mediaUrl,
-        mediaType: input.mediaType === "video" ? "video" : "imagen",
-        linkUrl: input.linkUrl,
-        trackingSlug: input.trackingSlug,
-        appUrl,
-      });
-
-      for (const s of networkResults) {
-        if (s.ok) {
-          surfaces.push({
-            ...s,
-            channel_name: `Perfil Propio (${acc.nombreCuenta})`,
-          });
-          redPublished = true;
-          await recordDistribution(
-            input.userId,
-            input.postId,
-            `personal:${red}:${s.surface}`,
-            `Perfil Propio (${acc.nombreCuenta})`,
-            undefined,
-            s.external_id,
-            "published",
-          );
-        } else {
-          // El fallo de la cuenta personal SÍ llega a las superficies: es el
-          // error real de la red (Meta) y el usuario debe verlo, no quedar
-          // tapado por un mensaje genérico.
-          surfaces.push({
-            ...s,
-            channel_name: `Perfil Propio (${acc.nombreCuenta})`,
-          });
-          await recordDistribution(
-            input.userId,
-            input.postId,
-            `personal:${red}:${s.surface}`,
-            `Perfil Propio (${acc.nombreCuenta})`,
-            undefined,
-            undefined,
-            "failed",
-            s.error,
-          );
-        }
-      }
-    }
+    // [SIN SUPERFICIE PERSONAL - 2026-11-29] La difusion sale SOLO por
+    // los canales oficiales (A/A2). La sincronizacion personal era un
+    // resto del modelo viejo (el cliente conectaba sus cuentas) y
+    // generaba fallos fantasma: intentaba publicar con el token
+    // personal contra una pagina y Meta lo rechazaba por permisos,
+    // ensuciando el veredicto aunque la oficial saliera bien. Orden de
+    // Luis: el cliente NUNCA conecta sus cuentas.
   }
 
   // 2. canalesDistribucion es solo la ETIQUETA del plan (qué redes eligió el
