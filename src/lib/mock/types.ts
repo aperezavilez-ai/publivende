@@ -28,53 +28,29 @@ export interface ScheduleMeta {
     leads_min: number;
     leads_max: number;
   };
-  /** Publicación creada por el Operador IA de Publivende (crecimiento de la casa, 2026-11-26). */
-  operador?: {
-    /** Nicho canónico (id de market_niches) al que va dirigido el post. */
+  /** Publicación programada por el Plan IA (chat de planificación semanal, 2026-11-29). */
+  plan?: {
+    /** Semana del plan dentro del mes de 4 semanas (1-4). */
+    semana: number;
+    /** true = campaña de la casa (admin); false = campaña de un cliente. */
+    casa: boolean;
+    /** Nicho canónico (id de market_niches) del contenido. */
     nicho: string;
-    /** "ia" = generado con el motor de IA; "reglas" = plantilla por nicho. */
-    fuente: "ia" | "reglas";
-    /** Cuenta oficial (hub_channels) destino del post. */
-    canal_id: string;
-    generado_at: string;
-  };
-  /** Publicación creada por la Campaña interna de la casa (crecimiento propio, 2026-11-28). */
-  campana?: {
-    /** Nicho canónico (id de market_niches) al que va dirigido el post. */
-    nicho: string;
-    /** Nivel de compartida elegido: local | estatal | nacional | global. */
+    /** Nivel de compartida: local | estatal | nacional | global. */
     nivel: "local" | "estatal" | "nacional" | "global";
-    /** "ia" = generado con el motor de IA; "reglas" = plantilla por nicho. */
+    /** Origen de la semana: el link del usuario, un tema, o propuesta libre de la IA. */
+    fuente_tipo: "link" | "tema" | "libre";
+    /** Link original cuando la fuente es un link. */
+    fuente_url?: string;
+    /** "ia" = copy generado con el motor de IA; "reglas" = plantilla. */
     fuente: "ia" | "reglas";
-    /** Tema libre que pidió el admin, si lo hubo. */
-    tema?: string;
     /** Alcance potencial estimado del nicho a ese nivel (banco de comunidades). */
     alcance_min: number;
     alcance_max: number;
     generado_at: string;
   };
-  /** Publicación creada por el piloto automático. */
-  autopilot?: {
-    estado: "pendiente" | "aprobado";
-    /** "auto" = programado por el modo automático; se reemplaza si se regenera la semana. */
-    aprobado_por?: "cliente" | "auto";
-    fuente: "ia" | "reglas";
-    formula?: string;
-    /** Falta el medio: el cliente debe grabar el video o subir la foto antes de aprobar. */
-    requiere_media?: "video" | "imagen";
-    generado_at: string;
-  };
 }
 
-export type AutopilotModo = "aprobar" | "automatico";
-
-export interface AutopilotSettings {
-  activo: boolean;
-  modo: AutopilotModo;
-  posts_semana: number;
-  redes: Red[];
-  ultima_generacion?: string | null;
-}
 
 export type BenchmarkMetric =
   | "posts_30d"
@@ -412,7 +388,6 @@ export interface DB {
   ab_experiments?: ABExperiment[];
   brain_reports?: import("@/lib/brain/plan").BrainReport[];
   /** Configuración local del piloto automático (modo demo; en producción vive en Postgres). */
-  autopilot_settings?: Record<string, AutopilotSettings>;
   niche_benchmark?: NicheBenchmark | null;
   session_user_id: string | null;
 }

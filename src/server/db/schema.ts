@@ -387,19 +387,6 @@ export const brainReports = pgTable("brain_reports", {
 });
 
 /** Configuración del piloto automático por usuario. */
-export const autopilotSettings = pgTable("autopilot_settings", {
-  userId: uuid("user_id")
-    .primaryKey()
-    .references(() => users.id, { onDelete: "cascade" }),
-  activo: boolean("activo").notNull().default(false),
-  modo: text("modo").$type<"aprobar" | "automatico">().notNull().default("aprobar"),
-  postsSemana: integer("posts_semana").notNull().default(3),
-  redes: jsonb("redes").$type<Red[]>().notNull().default([]),
-  ultimaGeneracion: timestamp("ultima_generacion", { withTimezone: true }),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-});
-
-/** Últimos KPIs calculados en el servidor por negocio; base de las comparativas por nicho. */
 export const brainKpis = pgTable("brain_kpis", {
   userId: uuid("user_id")
     .primaryKey()

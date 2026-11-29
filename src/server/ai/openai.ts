@@ -127,57 +127,6 @@ Reglas:
 }
 
 /** Piloto automático: escribe el copy completo de cada publicación de la semana. Devuelve JSON crudo. */
-export async function generateAutopilotCopiesOpenAI(input: {
-  businessContext: string;
-  nicheBrief: string;
-  tono: string;
-  aprendizajes: string[];
-  slots: Array<{
-    n: number;
-    cuando: string;
-    redes: string[];
-    formato: string;
-    producto?: string;
-    idea: string;
-    formula: string;
-    ejemplo_gancho: string;
-  }>;
-}): Promise<unknown> {
-  const ai = getClient();
-  const res = await ai.chat.completions.create({
-    model: getMeaiModel(),
-    response_format: { type: "json_object" },
-    temperature: 0.8,
-    max_tokens: 2800,
-    messages: [
-      {
-        role: "system",
-        content: `Eres el community manager de un pequeño negocio en México/LATAM y escribes sus publicaciones de la semana. Tono de marca: ${input.tono}.
-
-Reglas para cada publicación:
-- Primera línea = gancho (máximo 110 caracteres) usando la fórmula indicada, adaptada al producto y la ciudad reales. Nada de "Hola" ni "Les presentamos".
-- Cuerpo de 2 a 4 líneas cortas que desarrollen la idea, con 1-3 emojis.
-- Cierra con una llamada a la acción para escribir por WhatsApp.
-- Máximo 3 hashtags relevantes al final (en Facebook puedes omitirlos).
-- Si el formato es video, agrega al final una línea "🎬 Qué grabar:" con una instrucción concreta de 15-30 segundos.
-- No inventes precios, descuentos ni productos que no estén en el contexto.
-- Todas las publicaciones deben ser distintas entre sí.
-
-Responde SOLO JSON: {"posts": [{"n": 1, "copy": "texto completo listo para publicar"}]}`,
-      },
-      {
-        role: "user",
-        content: `NEGOCIO:\n${input.businessContext}\n\nREFERENCIAS DEL NICHO:\n${input.nicheBrief}\n\n${
-          input.aprendizajes.length ? `LO QUE YA FUNCIONA CON ESTA AUDIENCIA:\n- ${input.aprendizajes.join("\n- ")}\n\n` : ""
-        }PUBLICACIONES A ESCRIBIR:\n${JSON.stringify(input.slots)}`,
-      },
-    ],
-  });
-  const text = res.choices[0]?.message?.content ?? "{}";
-  const jsonText = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1) || "{}";
-  return JSON.parse(jsonText);
-}
-
 export interface MultiNetworkVariantResult {
   copy: string;
   hashtags: string[];

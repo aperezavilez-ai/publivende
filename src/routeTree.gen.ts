@@ -17,11 +17,11 @@ import { Route as PrivacidadRouteImport } from './routes/privacidad'
 import { Route as TerminosRouteImport } from './routes/terminos'
 import { Route as AppBibliotecaRouteImport } from './routes/_app.biblioteca'
 import { Route as AppCalendarioRouteImport } from './routes/_app.calendario'
-import { Route as AppCampanaRouteImport } from './routes/_app.campana'
 import { Route as AppConectarRedesRouteImport } from './routes/_app.conectar-redes'
 import { Route as AppConfiguracionRouteImport } from './routes/_app.configuracion'
 import { Route as AppDashboardRouteImport } from './routes/_app.dashboard'
 import { Route as AppDistribuirRouteImport } from './routes/_app.distribuir'
+import { Route as AppPlanIaRouteImport } from './routes/_app.plan-ia'
 import { Route as AppPlataformaRouteImport } from './routes/_app.plataforma'
 import { Route as AppPublicarRouteImport } from './routes/_app.publicar'
 import { Route as AppRedRouteImport } from './routes/_app.red'
@@ -30,10 +30,8 @@ import { Route as ApiReportePdfRouteImport } from './routes/api.reporte-pdf'
 import { Route as ConnectPartnerSlugRouteImport } from './routes/connect.$partnerSlug'
 import { Route as FacebookCallbackRouteImport } from './routes/facebook.callback'
 import { Route as PSlugRouteImport } from './routes/p.$slug'
-import { Route as ApiCronAutopilotRouteImport } from './routes/api.cron.autopilot'
 import { Route as ApiCronBenchmarksRouteImport } from './routes/api.cron.benchmarks'
 import { Route as ApiCronDiscoveryRouteImport } from './routes/api.cron.discovery'
-import { Route as ApiCronOperatorRouteImport } from './routes/api.cron.operator'
 import { Route as ApiCronPublishScheduledRouteImport } from './routes/api.cron.publish-scheduled'
 import { Route as ApiCronSyncMetricsRouteImport } from './routes/api.cron.sync-metrics'
 import { Route as ApiMediaTokenRouteImport } from './routes/api.media.$token'
@@ -84,11 +82,6 @@ const AppCalendarioRoute = AppCalendarioRouteImport.update({
   path: '/calendario',
   getParentRoute: () => AppRoute,
 } as any)
-const AppCampanaRoute = AppCampanaRouteImport.update({
-  id: '/campana',
-  path: '/campana',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppConectarRedesRoute = AppConectarRedesRouteImport.update({
   id: '/conectar-redes',
   path: '/conectar-redes',
@@ -107,6 +100,11 @@ const AppDashboardRoute = AppDashboardRouteImport.update({
 const AppDistribuirRoute = AppDistribuirRouteImport.update({
   id: '/distribuir',
   path: '/distribuir',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPlanIaRoute = AppPlanIaRouteImport.update({
+  id: '/plan-ia',
+  path: '/plan-ia',
   getParentRoute: () => AppRoute,
 } as any)
 const AppPlataformaRoute = AppPlataformaRouteImport.update({
@@ -149,11 +147,6 @@ const PSlugRoute = PSlugRouteImport.update({
   path: '/p/$slug',
   getParentRoute: () => rootRouteImport,
 } as any)
-const ApiCronAutopilotRoute = ApiCronAutopilotRouteImport.update({
-  id: '/api/cron/autopilot',
-  path: '/api/cron/autopilot',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const ApiCronBenchmarksRoute = ApiCronBenchmarksRouteImport.update({
   id: '/api/cron/benchmarks',
   path: '/api/cron/benchmarks',
@@ -162,11 +155,6 @@ const ApiCronBenchmarksRoute = ApiCronBenchmarksRouteImport.update({
 const ApiCronDiscoveryRoute = ApiCronDiscoveryRouteImport.update({
   id: '/api/cron/discovery',
   path: '/api/cron/discovery',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const ApiCronOperatorRoute = ApiCronOperatorRouteImport.update({
-  id: '/api/cron/operator',
-  path: '/api/cron/operator',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiCronPublishScheduledRoute = ApiCronPublishScheduledRouteImport.update({
@@ -229,11 +217,11 @@ export interface FileRoutesByFullPath {
   '/terminos': typeof TerminosRoute
   '/biblioteca': typeof AppBibliotecaRoute
   '/calendario': typeof AppCalendarioRoute
-  '/campana': typeof AppCampanaRoute
   '/conectar-redes': typeof AppConectarRedesRoute
   '/configuracion': typeof AppConfiguracionRoute
   '/dashboard': typeof AppDashboardRoute
   '/distribuir': typeof AppDistribuirRoute
+  '/plan-ia': typeof AppPlanIaRoute
   '/plataforma': typeof AppPlataformaRoute
   '/publicar': typeof AppPublicarRoute
   '/red': typeof AppRedRoute
@@ -242,10 +230,8 @@ export interface FileRoutesByFullPath {
   '/connect/$partnerSlug': typeof ConnectPartnerSlugRoute
   '/facebook/callback': typeof FacebookCallbackRoute
   '/p/$slug': typeof PSlugRoute
-  '/api/cron/autopilot': typeof ApiCronAutopilotRoute
   '/api/cron/benchmarks': typeof ApiCronBenchmarksRoute
   '/api/cron/discovery': typeof ApiCronDiscoveryRoute
-  '/api/cron/operator': typeof ApiCronOperatorRoute
   '/api/cron/publish-scheduled': typeof ApiCronPublishScheduledRoute
   '/api/cron/sync-metrics': typeof ApiCronSyncMetricsRoute
   '/api/media/$token': typeof ApiMediaTokenRoute
@@ -265,11 +251,11 @@ export interface FileRoutesByTo {
   '/terminos': typeof TerminosRoute
   '/biblioteca': typeof AppBibliotecaRoute
   '/calendario': typeof AppCalendarioRoute
-  '/campana': typeof AppCampanaRoute
   '/conectar-redes': typeof AppConectarRedesRoute
   '/configuracion': typeof AppConfiguracionRoute
   '/dashboard': typeof AppDashboardRoute
   '/distribuir': typeof AppDistribuirRoute
+  '/plan-ia': typeof AppPlanIaRoute
   '/plataforma': typeof AppPlataformaRoute
   '/publicar': typeof AppPublicarRoute
   '/red': typeof AppRedRoute
@@ -278,10 +264,8 @@ export interface FileRoutesByTo {
   '/connect/$partnerSlug': typeof ConnectPartnerSlugRoute
   '/facebook/callback': typeof FacebookCallbackRoute
   '/p/$slug': typeof PSlugRoute
-  '/api/cron/autopilot': typeof ApiCronAutopilotRoute
   '/api/cron/benchmarks': typeof ApiCronBenchmarksRoute
   '/api/cron/discovery': typeof ApiCronDiscoveryRoute
-  '/api/cron/operator': typeof ApiCronOperatorRoute
   '/api/cron/publish-scheduled': typeof ApiCronPublishScheduledRoute
   '/api/cron/sync-metrics': typeof ApiCronSyncMetricsRoute
   '/api/media/$token': typeof ApiMediaTokenRoute
@@ -303,11 +287,11 @@ export interface FileRoutesById {
   '/terminos': typeof TerminosRoute
   '/_app/biblioteca': typeof AppBibliotecaRoute
   '/_app/calendario': typeof AppCalendarioRoute
-  '/_app/campana': typeof AppCampanaRoute
   '/_app/conectar-redes': typeof AppConectarRedesRoute
   '/_app/configuracion': typeof AppConfiguracionRoute
   '/_app/dashboard': typeof AppDashboardRoute
   '/_app/distribuir': typeof AppDistribuirRoute
+  '/_app/plan-ia': typeof AppPlanIaRoute
   '/_app/plataforma': typeof AppPlataformaRoute
   '/_app/publicar': typeof AppPublicarRoute
   '/_app/red': typeof AppRedRoute
@@ -316,10 +300,8 @@ export interface FileRoutesById {
   '/connect/$partnerSlug': typeof ConnectPartnerSlugRoute
   '/facebook/callback': typeof FacebookCallbackRoute
   '/p/$slug': typeof PSlugRoute
-  '/api/cron/autopilot': typeof ApiCronAutopilotRoute
   '/api/cron/benchmarks': typeof ApiCronBenchmarksRoute
   '/api/cron/discovery': typeof ApiCronDiscoveryRoute
-  '/api/cron/operator': typeof ApiCronOperatorRoute
   '/api/cron/publish-scheduled': typeof ApiCronPublishScheduledRoute
   '/api/cron/sync-metrics': typeof ApiCronSyncMetricsRoute
   '/api/media/$token': typeof ApiMediaTokenRoute
@@ -341,11 +323,11 @@ export interface FileRouteTypes {
     | '/terminos'
     | '/biblioteca'
     | '/calendario'
-    | '/campana'
     | '/conectar-redes'
     | '/configuracion'
     | '/dashboard'
     | '/distribuir'
+    | '/plan-ia'
     | '/plataforma'
     | '/publicar'
     | '/red'
@@ -354,10 +336,8 @@ export interface FileRouteTypes {
     | '/connect/$partnerSlug'
     | '/facebook/callback'
     | '/p/$slug'
-    | '/api/cron/autopilot'
     | '/api/cron/benchmarks'
     | '/api/cron/discovery'
-    | '/api/cron/operator'
     | '/api/cron/publish-scheduled'
     | '/api/cron/sync-metrics'
     | '/api/media/$token'
@@ -377,11 +357,11 @@ export interface FileRouteTypes {
     | '/terminos'
     | '/biblioteca'
     | '/calendario'
-    | '/campana'
     | '/conectar-redes'
     | '/configuracion'
     | '/dashboard'
     | '/distribuir'
+    | '/plan-ia'
     | '/plataforma'
     | '/publicar'
     | '/red'
@@ -390,10 +370,8 @@ export interface FileRouteTypes {
     | '/connect/$partnerSlug'
     | '/facebook/callback'
     | '/p/$slug'
-    | '/api/cron/autopilot'
     | '/api/cron/benchmarks'
     | '/api/cron/discovery'
-    | '/api/cron/operator'
     | '/api/cron/publish-scheduled'
     | '/api/cron/sync-metrics'
     | '/api/media/$token'
@@ -414,11 +392,11 @@ export interface FileRouteTypes {
     | '/terminos'
     | '/_app/biblioteca'
     | '/_app/calendario'
-    | '/_app/campana'
     | '/_app/conectar-redes'
     | '/_app/configuracion'
     | '/_app/dashboard'
     | '/_app/distribuir'
+    | '/_app/plan-ia'
     | '/_app/plataforma'
     | '/_app/publicar'
     | '/_app/red'
@@ -427,10 +405,8 @@ export interface FileRouteTypes {
     | '/connect/$partnerSlug'
     | '/facebook/callback'
     | '/p/$slug'
-    | '/api/cron/autopilot'
     | '/api/cron/benchmarks'
     | '/api/cron/discovery'
-    | '/api/cron/operator'
     | '/api/cron/publish-scheduled'
     | '/api/cron/sync-metrics'
     | '/api/media/$token'
@@ -454,10 +430,8 @@ export interface RootRouteChildren {
   ConnectPartnerSlugRoute: typeof ConnectPartnerSlugRoute
   FacebookCallbackRoute: typeof FacebookCallbackRoute
   PSlugRoute: typeof PSlugRoute
-  ApiCronAutopilotRoute: typeof ApiCronAutopilotRoute
   ApiCronBenchmarksRoute: typeof ApiCronBenchmarksRoute
   ApiCronDiscoveryRoute: typeof ApiCronDiscoveryRoute
-  ApiCronOperatorRoute: typeof ApiCronOperatorRoute
   ApiCronPublishScheduledRoute: typeof ApiCronPublishScheduledRoute
   ApiCronSyncMetricsRoute: typeof ApiCronSyncMetricsRoute
   ApiMediaTokenRoute: typeof ApiMediaTokenRoute
@@ -527,13 +501,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppCalendarioRouteImport
       parentRoute: typeof AppRoute
     }
-    '/_app/campana': {
-      id: '/_app/campana'
-      path: '/campana'
-      fullPath: '/campana'
-      preLoaderRoute: typeof AppCampanaRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/_app/conectar-redes': {
       id: '/_app/conectar-redes'
       path: '/conectar-redes'
@@ -560,6 +527,13 @@ declare module '@tanstack/react-router' {
       path: '/distribuir'
       fullPath: '/distribuir'
       preLoaderRoute: typeof AppDistribuirRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/plan-ia': {
+      id: '/_app/plan-ia'
+      path: '/plan-ia'
+      fullPath: '/plan-ia'
+      preLoaderRoute: typeof AppPlanIaRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/plataforma': {
@@ -618,13 +592,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PSlugRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/api/cron/autopilot': {
-      id: '/api/cron/autopilot'
-      path: '/api/cron/autopilot'
-      fullPath: '/api/cron/autopilot'
-      preLoaderRoute: typeof ApiCronAutopilotRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/api/cron/benchmarks': {
       id: '/api/cron/benchmarks'
       path: '/api/cron/benchmarks'
@@ -637,13 +604,6 @@ declare module '@tanstack/react-router' {
       path: '/api/cron/discovery'
       fullPath: '/api/cron/discovery'
       preLoaderRoute: typeof ApiCronDiscoveryRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/api/cron/operator': {
-      id: '/api/cron/operator'
-      path: '/api/cron/operator'
-      fullPath: '/api/cron/operator'
-      preLoaderRoute: typeof ApiCronOperatorRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/cron/publish-scheduled': {
@@ -722,11 +682,11 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppBibliotecaRoute: typeof AppBibliotecaRoute
   AppCalendarioRoute: typeof AppCalendarioRoute
-  AppCampanaRoute: typeof AppCampanaRoute
   AppConectarRedesRoute: typeof AppConectarRedesRoute
   AppConfiguracionRoute: typeof AppConfiguracionRoute
   AppDashboardRoute: typeof AppDashboardRoute
   AppDistribuirRoute: typeof AppDistribuirRoute
+  AppPlanIaRoute: typeof AppPlanIaRoute
   AppPlataformaRoute: typeof AppPlataformaRoute
   AppPublicarRoute: typeof AppPublicarRoute
   AppRedRoute: typeof AppRedRoute
@@ -736,11 +696,11 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppBibliotecaRoute: AppBibliotecaRoute,
   AppCalendarioRoute: AppCalendarioRoute,
-  AppCampanaRoute: AppCampanaRoute,
   AppConectarRedesRoute: AppConectarRedesRoute,
   AppConfiguracionRoute: AppConfiguracionRoute,
   AppDashboardRoute: AppDashboardRoute,
   AppDistribuirRoute: AppDistribuirRoute,
+  AppPlanIaRoute: AppPlanIaRoute,
   AppPlataformaRoute: AppPlataformaRoute,
   AppPublicarRoute: AppPublicarRoute,
   AppRedRoute: AppRedRoute,
@@ -772,10 +732,8 @@ const rootRouteChildren: RootRouteChildren = {
   ConnectPartnerSlugRoute: ConnectPartnerSlugRoute,
   FacebookCallbackRoute: FacebookCallbackRoute,
   PSlugRoute: PSlugRoute,
-  ApiCronAutopilotRoute: ApiCronAutopilotRoute,
   ApiCronBenchmarksRoute: ApiCronBenchmarksRoute,
   ApiCronDiscoveryRoute: ApiCronDiscoveryRoute,
-  ApiCronOperatorRoute: ApiCronOperatorRoute,
   ApiCronPublishScheduledRoute: ApiCronPublishScheduledRoute,
   ApiCronSyncMetricsRoute: ApiCronSyncMetricsRoute,
   ApiMediaTokenRoute: ApiMediaTokenRoute,

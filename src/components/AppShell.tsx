@@ -2,7 +2,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Calendar, BarChart3, Settings, LogOut,
   FolderOpen, Menu,
-  Radio, Layers, Rocket, AlertTriangle, PlugZap, Megaphone,
+  Radio, Layers, Rocket, AlertTriangle, PlugZap, Sparkles,
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { useAuth } from "@/lib/mock/auth";
@@ -17,12 +17,14 @@ import { isProductionModeClient } from "@/lib/production/session";
 // activo (violeta PubliVende vía tokens); fuera los colores por ítem.
 const CLIENT_NAV = [
   { to: "/dashboard", label: "Cabina de Difusión", icon: Radio },
+  { to: "/plan-ia", label: "Plan con IA", icon: Sparkles },
   { to: "/resultados", label: "Métricas", icon: BarChart3 },
   { to: "/configuracion", label: "Mi Plan & Saldo", icon: Settings },
 ] as const;
 
 const MOBILE_TABS = [
   { to: "/dashboard", label: "Cabina", icon: Radio },
+  { to: "/plan-ia", label: "Plan IA", icon: Sparkles },
   { to: "/resultados", label: "Métricas", icon: BarChart3 },
   { to: "/configuracion", label: "Plan & Saldo", icon: Settings },
 ] as const;
@@ -191,19 +193,6 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Rocket className={cn("w-4 h-4 shrink-0", isActive("/red") ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
                 <span>Red PubliVende</span>
-              </Link>
-              <Link
-                to="/campana"
-                onClick={closeMenu}
-                className={cn(
-                  "flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-[13px] transition-all group",
-                  isActive("/campana")
-                    ? "bg-accent text-accent-foreground font-semibold"
-                    : "text-muted-foreground font-medium hover:text-foreground hover:bg-muted",
-                )}
-              >
-                <Megaphone className={cn("w-4 h-4 shrink-0", isActive("/campana") ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
-                <span>Campaña interna</span>
               </Link>
             </>
           )}
