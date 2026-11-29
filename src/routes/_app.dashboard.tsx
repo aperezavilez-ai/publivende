@@ -371,8 +371,8 @@ function CabinaDifusion() {
 
       {/* Las 4 redes oficiales y su conexión: siempre visibles */}
       {panel && (
-        <Card className="mb-4 flex flex-wrap items-center gap-2 px-4 py-3">
-          <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+        <Card className="mb-4 flex flex-nowrap items-center gap-2 overflow-x-auto px-4 py-3">
+          <span className="shrink-0 whitespace-nowrap text-xs font-bold uppercase tracking-wide text-muted-foreground">
             Se comparte por la Red PubliVende:
           </span>
           {REDES_OFICIALES.map(({ red, label, Icon }) => {
@@ -381,7 +381,7 @@ function CabinaDifusion() {
               <span
                 key={red}
                 className={cn(
-                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
+                  "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-medium",
                   canal ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "text-muted-foreground",
                 )}
               >
@@ -515,12 +515,12 @@ function CabinaDifusion() {
       )}
 
       {/* El resultado: así va tu mes */}
-      <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_380px]">
+      <div className="mt-6 space-y-4">
         <Card className="p-4">
           <h3 className="mb-3 flex items-center gap-2 font-semibold">
             <CalendarClock className="h-4 w-4 text-primary" /> Así va tu mes — las 4 semanas
           </h3>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {draft.semanas.map((w) => (
               <div key={w.semana} className="rounded-xl border p-3">
                 <div className="flex items-center justify-between">
@@ -589,7 +589,7 @@ function CabinaDifusion() {
               Nada todavía. Cuando la IA programe o publique algo, aquí ves cómo quedó tu mes.
             </p>
           ) : (
-            <ul className="space-y-2.5">
+            <ul className="grid gap-2.5 sm:grid-cols-2">
               {programadosVisibles.map((p) => (
                 <li key={p.id} className="rounded-xl border p-3">
                   <div className="flex items-start justify-between gap-2">

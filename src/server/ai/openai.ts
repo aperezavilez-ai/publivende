@@ -358,6 +358,7 @@ export async function generateDifusionPostOpenAI(input: {
   textoBase: string;
   red: string;
   pilar: string;
+  indice?: number;
 }): Promise<string> {
   const ai = getClient();
   const res = await ai.chat.completions.create({
@@ -374,11 +375,12 @@ Estructura obligatoria:
 2. CUERPO corto (2-4 líneas): amplifica la oferta real del texto base con energía y emojis con medida. PROHIBIDO inventar precios, descuentos, cifras o datos que no estén en el texto base.
 3. LLAMADA A LA ACCIÓN clara: comentar, guardar, compartir o escribir por WhatsApp si el texto base trae número.
 4. Cierra con 3 a 5 hashtags del giro (sin contar #PubliVende, que se agrega aparte).
-Máximo 700 caracteres. Responde SOLO con el texto de la publicación.`,
+REESCRIBE, no copies: PROHIBIDO pegar el texto base tal cual o volcarlo entero. Reescribe con tus palabras en MÁXIMO 400 caracteres, conservando intactos SOLO los datos duros del original (precio, teléfono/WhatsApp, condiciones). Si el original es largo, quédate con la oferta central: el resto sobra.
+Responde SOLO con el texto de la publicación.`,
       },
       {
         role: "user",
-        content: `Texto base del cliente: «${input.textoBase.slice(0, 500)}». Enfoque de este post: ${input.pilar}.`,
+        content: `Texto base del cliente: «${input.textoBase.slice(0, 500)}». Enfoque de este post: ${input.pilar}. Es el post número ${(input.indice ?? 0) + 1} de la semana: gancho y redacción distintos a los de los demás posts de la misma publicación.`,
       },
     ],
   });

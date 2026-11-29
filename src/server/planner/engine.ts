@@ -479,6 +479,66 @@ export function conHashtags(copy: string, nicho: NichoKey): string {
   return `${copy.trim()}\n\n${nicheHashtags(nicho).join(" ")}`;
 }
 
+/**
+ * [REESCRITURA — 2026-11-29] El error a corregir (visto en vivo): la
+ * plantilla volcaba el texto COMPLETO del post original en cada slot —
+ * tres copias casi iguales y cero mejora. Esto extrae los datos duros
+ * del original (precio, WhatsApp, condiciones con ✔) y recompone una
+ * publicación corta y estructurada, distinta según el índice del slot.
+ */
+export function resumenEstructurado(texto: string): {
+  nucleo: string;
+  precio?: string;
+  whatsapp?: string;
+  condiciones: string[];
+} {
+  const limpio = texto.replace(/\s+/g, " ").trim();
+  const precio = limpio.match(/\$\s?[\d.,]+\s?(MXN|pesos)?/i)?.[0]?.trim();
+  const whatsapp = limpio.match(/(?:\+?52[\s-]?)?\d{3}[\s-]\d{3}[\s-]\d{4}/)?.[0]?.trim();
+  const condiciones = [...limpio.matchAll(/[✔✓]\s?([^✔✓\n]{2,40})/g)]
+    .map((m) => {
+      let c = m[1].replace(/^\uFE0F?\s*/, "").split(/\s{2,}|(?<=[a-záéíóúñ])\.\s/i)[0].trim();
+      if (c.length > 30) c = c.slice(0, 30).replace(/\s+\S*$/, "").trim();
+      // La última condición suele sangrar hacia la frase siguiente («Sin
+      // 3D No es una promo…»): si la 4ª palabra empieza en mayúscula, ahí
+      // arrancaba otra oración — se corta en 3 palabras.
+      const palabras = c.split(/\s+/);
+      const arranques = ["No", "Es", "Son", "Para", "Agenda", "Envíanos", "Aprovecha", "Ven", "Haz", "Pide", "Llama", "Reserva"];
+      const corte = palabras.findIndex((w, i) => i >= 2 && arranques.includes(w));
+      if (corte > 0) c = palabras.slice(0, corte).join(" ");
+      return c.replace(/[\.·]+$/, "");
+    })
+    .filter((c) => c.length >= 2)
+    .slice(0, 3);
+  const sinHashtags = limpio.replace(/#[\p{L}\p{N}_]+/gu, "").trim();
+  const frases = sinHashtags.split(/(?<=[.!?])\s+/).filter((f) => f.length > 12);
+  let nucleo = (frases[0] ?? sinHashtags).replace(/^[\p{Extended_Pictographic}\s]+/u, "").trim();
+  if (frases[1] && nucleo.length < 90) nucleo = `${nucleo} ${frases[1].trim()}`;
+  if (nucleo.length > 200) nucleo = `${nucleo.slice(0, 197).trim()}…`;
+  return { nucleo, precio, whatsapp, condiciones };
+}
+
+export function copyEstructurado(opts: {
+  fuente: PlanFuente;
+  indice: number;
+  hashtags: string;
+}): string {
+  const r = resumenEstructurado(opts.fuente.texto || opts.fuente.titulo || "");
+  const datos: string[] = [];
+  if (r.precio) datos.push(`✨ Precio especial: ${r.precio}`);
+  if (r.condiciones.length) datos.push(r.condiciones.map((c) => `✔️ ${c}`).join("\n"));
+  if (r.whatsapp) datos.push(`📲 Agenda por WhatsApp: ${r.whatsapp}`);
+  const datosTxt = datos.length ? `\n\n${datos.join("\n")}` : "";
+  const cta = "\n\n💬 Comenta, comparte o escríbenos y te atendemos hoy.";
+  const link = `\n\n👉 ${opts.fuente.url ?? ""}`;
+  const variantes = [
+    `🔥 ${r.nucleo}${datosTxt}${cta}${link}\n\n${opts.hashtags}`,
+    `¿Todavía no lo conoces? 😱\n\n${r.nucleo}${datosTxt}${cta}${link}\n\n${opts.hashtags}`,
+    `Guárdalo porque lo vas a querer: ${r.nucleo}${datosTxt}${cta}${link}\n\n${opts.hashtags}`,
+  ];
+  return variantes[opts.indice % variantes.length];
+}
+
 async function buildCopy(opts: {
   fuente: PlanFuente;
   nicho: NichoKey;
@@ -513,6 +573,7 @@ async function buildCopy(opts: {
               textoBase: fuente.tipo === "link" ? (fuente.texto || fuente.titulo || "") : (fuente.tema ?? ""),
               red: redPrincipal,
               pilar,
+              indice,
             })
           : await generateHubPostOpenAI({
               cuenta,
@@ -531,18 +592,10 @@ async function buildCopy(opts: {
     }
   }
 
-  // Plantillas (fuente «reglas», declarada)
+  // Plantillas (fuente «reglas», declarada): reescritura estructurada,
+  // jamás el volcado completo del post original.
   if (fuente.tipo === "link") {
-    const base = (fuente.texto || fuente.titulo || "Mira esta publicación").trim();
-    const variants = [
-      `🔥 Esto es para ti: ${base}`,
-      `¿Todavía no lo conoces? 😱 ${base}`,
-      `Guárdalo porque lo vas a querer: ${base}`,
-    ];
-    return {
-      copy: `${variants[indice % variants.length]}\n\n💬 Comenta, comparte o escríbenos y te atendemos hoy.\n\n👉 ${fuente.url ?? ""}\n\n${hashtags}`,
-      fuente: "reglas",
-    };
+    return { copy: copyEstructurado({ fuente, indice, hashtags }), fuente: "reglas" };
   }
   if (casa) return { copy: buildTemplateCopy({ nicho, date: fecha }), fuente: "reglas" };
   const consejo = CONSEJO_POR_NICHO[nicho] ?? CONSEJO_POR_NICHO.general;
