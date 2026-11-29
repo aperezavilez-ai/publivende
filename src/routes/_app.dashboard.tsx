@@ -52,8 +52,10 @@ interface Mensaje {
   texto: string;
 }
 
-const DRAFT_KEY = (casa: boolean) => `plan-ia-draft-v1:${casa ? "casa" : "mio"}`;
-const VISTA_KEY = (casa: boolean) => `plan-ia-vista-v1:${casa ? "casa" : "mio"}`;
+// [PANEL LIMPIO — regla de Luis, 2026-11-29] En el panel inicial
+// NO se guarda nada: ni el borrador, ni la vista previa, ni el
+// chat. Lo ya programado o publicado vive DETRAS, en el reporte
+// (Metricas), no en el panel. Al refrescar, el panel abre limpio.
 
 function emptyDraftClient(): PlanDraft {
   return {
@@ -192,53 +194,18 @@ function CabinaDifusion() {
   }, []);
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(DRAFT_KEY(casa));
-      setDraft(raw ? (JSON.parse(raw) as PlanDraft) : emptyDraftClient());
-    } catch {
-      setDraft(emptyDraftClient());
-    }
-    // [VISTA PERSISTENTE] La vista previa del link y el chat TAMBIEN
-    // sobreviven al refrescar la pagina (antes se borraban y solo
-    // quedaba el mes: reclamo de Luis, 2026-11-29).
-    try {
-      const vista = localStorage.getItem(VISTA_KEY(casa));
-      if (vista) {
-        const v = JSON.parse(vista) as {
-          fuenteActual: SourceMetadata | null;
-          mensajes: Mensaje[];
-        };
-        if (v.fuenteActual) setFuenteActual(v.fuenteActual);
-        if (Array.isArray(v.mensajes) && v.mensajes.length) setMensajes(v.mensajes);
-      }
-    } catch {
-      /* la vista vive en memoria si el navegador no deja leer */
-    }
+    // Sin guardado: al cambiar de modo (mio/casa) el borrador abre
+    // vacio, y al refrescar la pagina todo el panel abre limpio.
+    setDraft(emptyDraftClient());
   }, [casa]);
-
-  useEffect(() => {
-    if (!fuenteActual && mensajes.length === 0) return;
-    try {
-      localStorage.setItem(
-        VISTA_KEY(casa),
-        JSON.stringify({ fuenteActual, mensajes: mensajes.slice(-30) }),
-      );
-    } catch {
-      /* sin persistencia si el navegador no deja guardar */
-    }
-  }, [fuenteActual, mensajes, casa]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [mensajes, enviando, publicando]);
 
   function persistDraft(next: PlanDraft) {
+    // Solo en memoria, durante la sesion: no se guarda nada.
     setDraft(next);
-    try {
-      localStorage.setItem(DRAFT_KEY(casa), JSON.stringify(next));
-    } catch {
-      /* el borrador vive en memoria si el navegador no deja guardar */
-    }
   }
 
   async function ejecutarPublicacion(fuente: PlanFuente, copyAprobado?: string) {
@@ -394,7 +361,7 @@ function CabinaDifusion() {
           ...m,
           {
             rol: "ia",
-            texto: `Tu mes quedó programado: ${res.programados} post(s) saldrán solos en sus días y horas. Abajo, en «Así va tu mes», ves cómo quedó todo; puedes cancelar lo que quieras desde ahí.`,
+            texto: `Tu mes quedó programado: ${res.programados} post(s) saldrán solos en sus días y horas. Lo programado ya no vive en este panel: queda registrado detrás, en tu reporte de Métricas, de donde lo consultas y lo descargas cuando quieras.`,
           },
         ]);
       }
@@ -920,57 +887,6 @@ function CabinaDifusion() {
           )}
         </Card>
 
-        <Card className="p-4">
-          <h3 className="mb-3 font-semibold">Ya programados / publicados</h3>
-          {programadosVisibles.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Nada todavía. Cuando la IA programe o publique algo, aquí ves cómo quedó tu mes.
-            </p>
-          ) : (
-            <ul className="grid gap-2.5 sm:grid-cols-2">
-              {programadosVisibles.map((p) => (
-                <li key={p.id} className="rounded-xl border p-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="text-xs font-medium">
-                        Semana {p.semana} · {p.fecha ? fmtFecha(p.fecha) : "sin fecha"}
-                      </p>
-                      <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{p.copy}</p>
-                      <p className="mt-0.5 text-[11px] text-muted-foreground">
-                        {nichoLabel(p.nicho)} · {p.redes.join(", ")}
-
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      <Badge
-                        variant={
-                          p.estado === "publicado"
-                            ? "default"
-                            : p.estado === "error"
-                              ? "destructive"
-                              : "secondary"
-                        }
-                      >
-                        {p.estado}
-                      </Badge>
-                      {p.estado === "programado" && (
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-6 w-6"
-                          onClick={() => cancelar(p)}
-                          title="Cancelar (devuelve la compartida)"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
       </div>
     </div>
   );

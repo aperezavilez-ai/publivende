@@ -115,7 +115,7 @@ export function ImportedPostPreview({
           poster={posterUrl || undefined}
           preload="metadata"
           controls
-          className={`w-full ${compact ? "max-h-48" : ""} object-cover bg-black`}
+          className={`w-full ${compact ? "max-h-48" : "max-h-[75vh]"} object-contain bg-black`}
         />
       )}
 
@@ -124,7 +124,7 @@ export function ImportedPostPreview({
           src={displayUrl}
           alt=""
           referrerPolicy="no-referrer"
-          className={`w-full ${compact ? "max-h-56" : "aspect-video"} object-cover bg-muted`}
+          className={`w-full ${compact ? "max-h-56" : "max-h-[75vh]"} object-contain bg-muted`}
           onError={handleMediaError}
         />
       )}
