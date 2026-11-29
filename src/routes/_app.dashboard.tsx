@@ -653,23 +653,47 @@ function CabinaDifusion() {
             <CalendarClock className="h-4 w-4 text-primary" /> Así va tu mes — las 4 semanas
           </h3>
           {panel?.alcanceReal ? (
-            <p className="mb-3 text-xs text-muted-foreground">
+            <div className="mb-3 rounded-xl border bg-muted/30 p-3 text-xs">
+              <p className="font-semibold text-foreground">Contabilidad de alcance — medido, no estimado</p>
               {panel.alcanceReal.total !== null ? (
-                <>
-                  Alcance real de la Red:{" "}
+                <p className="mt-1 text-muted-foreground">
+                  Audiencia base de la Red:{" "}
                   <strong className="text-foreground">
                     {fmtAlcance(panel.alcanceReal.total)} seguidores
                   </strong>{" "}
-                  medidos de las cuentas oficiales (
+                  (
                   {panel.alcanceReal.porRed
                     .map((r) => `${r.red}: ${fmtAlcance(r.seguidores)}`)
                     .join(" · ")}
-                  ).
-                </>
+                  )
+                  {panel.alcanceReal.medidoEn ? ` · medido el ${panel.alcanceReal.medidoEn}` : ""}.
+                </p>
               ) : (
-                <>La Red aún no tiene medición de seguidores: se mide sola desde las cuentas oficiales conectadas.</>
+                <p className="mt-1 text-muted-foreground">
+                  La Red aún no tiene medición de seguidores: se mide sola desde las cuentas oficiales conectadas.
+                </p>
               )}
-            </p>
+              {panel.alcanceReal.porPublicacion.alcancePromedio !== null ? (
+                <p className="mt-1 text-muted-foreground">
+                  Esto es lo que tu publicación alcanza en la práctica: las difundidas por la Red llegan en
+                  promedio a{" "}
+                  <strong className="text-foreground">
+                    {fmtAlcance(panel.alcanceReal.porPublicacion.alcancePromedio)} personas
+                  </strong>{" "}
+                  (mediana {fmtAlcance(panel.alcanceReal.porPublicacion.alcanceMediana ?? 0)}), medido en{" "}
+                  {panel.alcanceReal.porPublicacion.postsMedidos} publicación(es) reales, post por post.
+                </p>
+              ) : (
+                <p className="mt-1 text-muted-foreground">
+                  Alcance por publicación: aún no hay publicaciones medidas; la primera medición llega sola
+                  cuando la Red publique y las plataformas reporten.
+                </p>
+              )}
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                Fuente: las APIs oficiales de cada red, vía Métricas. Cada cifra trae su origen y su fecha:
+                nada aquí es estimado ni sembrado a mano.
+              </p>
+            </div>
           ) : null}
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             {draft.semanas.map((w) => (

@@ -195,7 +195,11 @@ export const planChatFn = createServerFn({ method: "POST" })
           const alcanceReal = await getAlcanceRealRed();
           const alcanceRealTxt =
             alcanceReal.total !== null
-              ? ` Alcance REAL de la Red oficial: ${alcanceReal.total} seguidores medidos de las cuentas (${alcanceReal.porRed.map((r) => `${r.red}: ${r.seguidores}`).join(", ")}). Esa es la audiencia real; no cites bancos de comunidades como audiencia.`
+              ? ` Alcance REAL de la Red oficial: ${alcanceReal.total} seguidores medidos de las cuentas (${alcanceReal.porRed.map((r) => `${r.red}: ${r.seguidores}`).join(", ")}). Esa es la audiencia real; no cites bancos de comunidades como audiencia.${
+                  alcanceReal.porPublicacion.alcancePromedio !== null
+                    ? ` Las publicaciones difundidas por la Red alcanzan en promedio ${alcanceReal.porPublicacion.alcancePromedio} personas (mediana ${alcanceReal.porPublicacion.alcanceMediana}), medido en ${alcanceReal.porPublicacion.postsMedidos} publicacion(es) reales: usalo como el alcance esperado, dicho como historial medido, nunca como promesa.`
+                    : ""
+                }`
               : " La Red oficial aun no tiene medicion de seguidores; no inventes cifras de audiencia.";
           const estadoMes = result.draft.semanas
             .map((w) => `Semana ${w.semana}: ${w.fuente ? `llena (${w.slots.length} post(s), nicho ${nicheNombre(w.nicho as never)})` : "vacía"}`)

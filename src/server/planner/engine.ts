@@ -404,6 +404,14 @@ export interface AlcanceReal {
   total: number | null;
   porRed: Array<{ red: string; seguidores: number }>;
   medidoEn: string | null;
+  /** Alcance REAL por publicacion: lo que los posts difundidos por la
+   * Red alcanzaron de verdad, medido post a post en post_metrics. */
+  porPublicacion: {
+    postsMedidos: number;
+    alcancePromedio: number | null;
+    alcanceMediana: number | null;
+    vistasPromedio: number | null;
+  };
 }
 
 let alcanceRealCache: { at: number; value: AlcanceReal } | null = null;
@@ -423,7 +431,8 @@ export async function getAlcanceRealRed(): Promise<AlcanceReal> {
   if (alcanceRealCache && Date.now() - alcanceRealCache.at < 5 * 60 * 1000) {
     return alcanceRealCache.value;
   }
-  let value: AlcanceReal = { total: null, porRed: [], medidoEn: null };
+  const sinMedir = { postsMedidos: 0, alcancePromedio: null, alcanceMediana: null, vistasPromedio: null };
+  let value: AlcanceReal = { total: null, porRed: [], medidoEn: null, porPublicacion: sinMedir };
   try {
     const oficiales = await listOfficialOAuthChannels();
     const ownerIds = [...new Set(oficiales.map((o) => o.userId))];
@@ -445,11 +454,50 @@ export async function getAlcanceRealRed(): Promise<AlcanceReal> {
           medidoEn: porRed.length
             ? [...latest.values()].map((v) => v.fecha).sort().slice(-1)[0]!
             : null,
+          porPublicacion: sinMedir,
         };
       }
     }
+    // Alcance por publicacion, medido post a post (todas las redes
+    // sumadas por post): promedio y mediana reales, con su n.
+    try {
+      const rows = await getDb()
+        .select({
+          postId: schema.postMetrics.postId,
+          alcance: schema.postMetrics.alcance,
+          vistas: schema.postMetrics.vistas,
+        })
+        .from(schema.postMetrics);
+      const porPost = new Map<string, { alcance: number; vistas: number; medido: boolean }>();
+      for (const r of rows) {
+        const cur = porPost.get(r.postId) ?? { alcance: 0, vistas: 0, medido: false };
+        if (r.alcance !== null && r.alcance !== undefined) {
+          cur.alcance += r.alcance;
+          cur.medido = true;
+        }
+        cur.vistas += r.vistas ?? 0;
+        porPost.set(r.postId, cur);
+      }
+      const medidos = [...porPost.values()].filter((v) => v.medido);
+      if (medidos.length) {
+        const alcances = medidos.map((v) => v.alcance).sort((a, b) => a - b);
+        const prom = Math.round(alcances.reduce((a, b) => a + b, 0) / alcances.length);
+        const med =
+          alcances.length % 2 === 1
+            ? alcances[(alcances.length - 1) / 2]!
+            : Math.round((alcances[alcances.length / 2 - 1]! + alcances[alcances.length / 2]!) / 2);
+        value.porPublicacion = {
+          postsMedidos: medidos.length,
+          alcancePromedio: prom,
+          alcanceMediana: med,
+          vistasPromedio: Math.round(medidos.reduce((a, v) => a + v.vistas, 0) / medidos.length),
+        };
+      }
+    } catch {
+      /* porPublicacion queda sin medir */
+    }
   } catch {
-    value = { total: null, porRed: [], medidoEn: null };
+    value = { total: null, porRed: [], medidoEn: null, porPublicacion: sinMedir };
   }
   alcanceRealCache = { at: Date.now(), value };
   return value;
