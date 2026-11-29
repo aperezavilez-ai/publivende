@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
-  Bot, User, Send, Sparkles, CalendarClock, X, Home, Briefcase, Rocket, Wallet,
+  Bot, User, Send, Sparkles, CalendarClock, X, Home, Briefcase, Rocket, Wallet, Paperclip,
   Facebook, Instagram, Music2, Youtube,
 } from "lucide-react";
 import { getSessionToken } from "@/lib/production/session";
@@ -118,6 +118,23 @@ function CabinaDifusion() {
   const [draft, setDraft] = useState<PlanDraft>(emptyDraftClient);
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
   const [input, setInput] = useState("");
+  const [adjunto, setAdjunto] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const leerAdjunto = (file: File | undefined | null) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Solo se pueden adjuntar imágenes.");
+      return;
+    }
+    if (file.size > 2_500_000) {
+      toast.error("La imagen pesa más de 2.5 MB; usa una más ligera.");
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setAdjunto(typeof reader.result === "string" ? reader.result : null);
+    reader.readAsDataURL(file);
+  };
   const [enviando, setEnviando] = useState(false);
   const [programando, setProgramando] = useState(false);
   const [publicando, setPublicando] = useState(false);
@@ -209,14 +226,14 @@ function CabinaDifusion() {
     }
   }
 
-  async function hablarConIa(texto: string, fuenteImportada: PlanFuente | null) {
+  async function hablarConIa(texto: string, fuenteImportada: PlanFuente | null, mediaDataUrl?: string) {
     const token = getSessionToken();
     if (!token || enviando) return;
     setMensajes((m) => [...m, { rol: "user", texto }]);
     setEnviando(true);
     try {
       const res = await planChatFn({
-        data: { token, mensaje: texto, draft, fuenteImportada, tzOffsetMin, casa },
+        data: { token, mensaje: texto, mediaDataUrl, draft, fuenteImportada, tzOffsetMin, casa },
       });
       if (!res.ok) {
         toast.error(res.error);
@@ -235,8 +252,10 @@ function CabinaDifusion() {
 
   async function enviar() {
     const texto = input.trim();
-    if (!texto || enviando) return;
+    if ((!texto && !adjunto) || enviando) return;
+    const mediaDataUrl = adjunto ?? undefined;
     setInput("");
+    setAdjunto(null);
     let fuenteImportada: PlanFuente | null = null;
     const urlMatch = texto.match(/https?:\/\/[^\s)]+/i);
     if (urlMatch) {
@@ -248,7 +267,7 @@ function CabinaDifusion() {
         fuenteImportada = { tipo: "link", url: urlMatch[0], mediaTipo: "texto" };
       }
     }
-    await hablarConIa(texto, fuenteImportada);
+    await hablarConIa(texto || "Te adjunto una imagen para esta publicación", fuenteImportada, mediaDataUrl);
   }
 
   async function asignarSemana(semana: number) {
@@ -369,6 +388,15 @@ function CabinaDifusion() {
       )}
 
 
+      {casa && (
+        <p className="mb-3 rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+          <strong className="text-foreground">Campaña de la casa = PubliVende creciendo:</strong>{" "}
+          aquí la IA crea contenido de valor para cada nicho (con la invitación a PubliVende al
+          final) y lo publica en las cuentas oficiales para ganar seguidores giro por giro. No es
+          la campaña de un cliente.
+        </p>
+      )}
+
       {/* Las 4 redes oficiales y su conexión: siempre visibles */}
       {panel && (
         <Card className="mb-4 flex flex-nowrap items-center gap-2 overflow-x-auto px-4 py-3">
@@ -437,15 +465,57 @@ function CabinaDifusion() {
           )}
           <div ref={chatEndRef} />
         </div>
+        {adjunto && (
+          <div className="flex items-center gap-2 border-t px-3 pt-2.5">
+            <img src={adjunto} alt="Imagen adjunta" className="h-10 w-10 rounded-md object-cover" />
+            <span className="text-xs text-muted-foreground">
+              Imagen lista: se agrega a la publicación (también sale en Instagram).
+            </span>
+            <button
+              type="button"
+              onClick={() => setAdjunto(null)}
+              className="ml-auto text-muted-foreground hover:text-foreground"
+              aria-label="Quitar imagen"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         <div className="flex gap-2 border-t p-3">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              leerAdjunto(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => fileRef.current?.click()}
+            title="Adjuntar imagen"
+            disabled={enviando || publicando}
+          >
+            <Paperclip className="h-4 w-4" />
+          </Button>
           <Input
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            onPaste={(e) => {
+              const file = [...e.clipboardData.files][0];
+              if (file) {
+                e.preventDefault();
+                leerAdjunto(file);
+              }
+            }}
             onKeyDown={(e) => e.key === "Enter" && enviar()}
             placeholder="Pega tu link aquí: «este link la semana 1», «publícalo ya», «el mismo la semana 2»…"
             disabled={enviando || publicando}
           />
-          <Button onClick={enviar} disabled={enviando || publicando || !input.trim()} className="gap-1.5">
+          <Button onClick={enviar} disabled={enviando || publicando || (!input.trim() && !adjunto)} className="gap-1.5">
             <Send className="h-4 w-4" /> Enviar
           </Button>
         </div>

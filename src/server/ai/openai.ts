@@ -398,6 +398,34 @@ Responde SOLO con el texto de la publicación.`,
  * el contenido más viral y cuida el saldo del cliente. Regla dura: usa
  * SOLO los hechos entregados — jamás inventa cifras, fechas ni alcance.
  */
+/**
+ * [MEDIOS IA — 2026-11-29] La IA CREA la imagen del post cuando el
+ * material no trae ninguna: enfoque de marca (comercial, limpio, sin
+ * texto quemado — el texto lo pone la red al publicar) y del nicho.
+ * Devuelve b64 o URL según lo que entregue el modelo; quien llama la
+ * sube al bucket público. El modelo se puede cambiar sin tocar código
+ * con MEAI_IMAGE_MODEL.
+ */
+export async function generatePostImageOpenAI(input: {
+  nicho: string;
+  negocio: string;
+  tema: string;
+}): Promise<{ b64?: string; url?: string }> {
+  const client = getClient();
+  const model = process.env.MEAI_IMAGE_MODEL ?? "gpt-image-1";
+  const prompt =
+    `Imagen comercial vertical (4:5) para redes sociales de un negocio del giro: ${input.nicho}. ` +
+    `Negocio: ${input.negocio}. Tema del post: ${input.tema || "promoción del negocio"}. ` +
+    "Estilo publicitario moderno y limpio, colores vivos con acentos violeta (identidad de marca PubliVende), " +
+    "personas reales del giro trabajando o clientes satisfechos, luz natural, alta calidad fotográfica. " +
+    "SIN texto, SIN letras, SIN logotipos ni marcas de agua dentro de la imagen.";
+  const res = await client.images.generate({ model, prompt, size: "1024x1536" });
+  const item = res.data?.[0];
+  if (item?.b64_json) return { b64: item.b64_json };
+  if (item?.url) return { url: item.url };
+  throw new Error("El modelo de imagen no devolvió imagen.");
+}
+
 export async function generateMarketingBrainReplyOpenAI(input: {
   mensajeUsuario: string;
   hechos: string;
@@ -421,7 +449,7 @@ export async function generateMarketingBrainReplyOpenAI(input: {
 
 Cómo trabajas:
 - PIENSAS como estratega, no como trámite: cada respuesta dice qué se hizo, POR QUÉ conviene (el ángulo de viralización) y cuál es el siguiente movimiento.
-- PIDES lo que hace falta para viralizar mejor: si el material es solo texto, pide imagen; si es imagen, sugiere el video (desbloquea TikTok y YouTube); si el gancho del cliente es flojo, dilo con tacto y propón la mejora.
+- PIDES lo que hace falta para viralizar mejor: si el material es solo texto, la imagen la GENERAS tú automáticamente con la marca (dilo en tu respuesta); el cliente también puede adjuntar la suya con el clip del chat. Si ya hay imagen, sugiere el video (desbloquea TikTok y YouTube); si el gancho del cliente es flojo, dilo con tacto y propón la mejora.
 - ANALIZAS con los datos: ${input.aprendizaje || "aún sin historial de métricas del cliente; usa los días y horas estándar del nicho."}
 - CUIDAS SU DINERO: ${input.planInfo}
 - Estado actual del mes: ${input.estadoMes}

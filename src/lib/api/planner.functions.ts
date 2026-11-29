@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { isProductionMode, isRealAIEnabled } from "@/server/config";
 import { generateMarketingBrainReplyOpenAI } from "@/server/ai/openai";
+import { stageDataUrlMedia } from "@/server/publish/host-media";
 import { verifySessionToken } from "@/server/auth/crypto";
 import { findUserById } from "@/server/auth/users";
 import type { DbUser } from "@/server/db/schema";
@@ -114,6 +115,7 @@ export const planChatFn = createServerFn({ method: "POST" })
     z.object({
       token: z.string(),
       mensaje: z.string().min(1).max(2000),
+      mediaDataUrl: z.string().max(4_500_000).optional(),
       draft: draftSchema,
       fuenteImportada: fuenteSchema.nullable().optional(),
       tzOffsetMin: z.number(),
@@ -129,10 +131,15 @@ export const planChatFn = createServerFn({ method: "POST" })
         getPlannerChannels(),
         bestSchedule(user.id, data.tzOffsetMin),
       ]);
+      let mediaUrl: string | undefined;
+      if (data.mediaDataUrl) {
+        mediaUrl = (await stageDataUrlMedia(user.id, data.mediaDataUrl)) ?? undefined;
+      }
       const result = await applyChatMessage({
         user,
         draft: (data.draft as PlanDraft) ?? emptyDraft(),
         mensaje: data.mensaje,
+        mediaUrl,
         fuenteImportada: (data.fuenteImportada as PlanFuente | null) ?? null,
         tzOffsetMin: data.tzOffsetMin,
         now: new Date(),

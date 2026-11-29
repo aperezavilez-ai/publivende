@@ -4,7 +4,8 @@ import type { DbUser } from "@/server/db/schema";
 import { isRealAIEnabled } from "@/server/config";
 import { listHubChannels } from "@/server/red/channels";
 import { publishForUser } from "@/server/publish/service";
-import { generateDifusionPostOpenAI, generateHubPostOpenAI } from "@/server/ai/openai";
+import { generateDifusionPostOpenAI, generateHubPostOpenAI, generatePostImageOpenAI } from "@/server/ai/openai";
+import { ensurePublicMediaUrl, stageDataUrlMedia } from "@/server/publish/host-media";
 import { redAcceptsMedia } from "@/lib/red/limits";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
 import { inferNichoFromText, NICHO_CATALOG, type NichoKey } from "@/services/import/inferNiche";
@@ -177,6 +178,7 @@ export interface ChatIntent {
   nivel?: NivelAlcance;
   libre: boolean;
   publicarAhora: boolean;
+  hoy: boolean;
 }
 
 /** Intención del mensaje del chat, determinista (sin IA). Pura. */
@@ -199,6 +201,7 @@ export function parseChatIntent(texto: string): ChatIntent {
     publicarAhora:
       /\b(publica|comparte|compartir|publicar|difunde|difundir|sube|subir)\w*\b[^.]*\b(ya|ahora|de una vez|en este momento)\b/.test(t) ||
       /\b(publicalo|compartelo|difundelo|subelo)\b/.test(t),
+    hoy: /\bhoy\b/.test(t),
   };
 }
 
@@ -609,6 +612,63 @@ async function buildCopy(opts: {
   };
 }
 
+/**
+ * [MEDIOS IA — 2026-11-29] Si la fuente no trae imagen ni video, la IA
+ * CREA la imagen del post (marca + nicho) y la sube al bucket público.
+ * Si la generación falla, la fuente queda como estaba y el flujo sigue
+ * en texto — jamás se finge una imagen que no existe.
+ */
+export async function asegurarImagen(opts: {
+  userId?: string;
+  fuente: PlanFuente;
+  nicho: NichoKey;
+  negocio?: string;
+  casa: boolean;
+}): Promise<{ fuente: PlanFuente; generada: boolean }> {
+  const { fuente } = opts;
+  if (fuente.imagen || fuente.video || !opts.userId || !isRealAIEnabled()) {
+    return { fuente, generada: false };
+  }
+  try {
+    const img = await generatePostImageOpenAI({
+      nicho: nicheNombre(opts.nicho),
+      negocio: opts.casa ? "PubliVende" : (opts.negocio ?? "el negocio"),
+      tema:
+        fuente.tipo === "tema"
+          ? (fuente.tema ?? "")
+          : (fuente.titulo ?? (fuente.texto ?? "").slice(0, 140)),
+    });
+    let publicUrl: string | null = null;
+    if (img.b64) {
+      publicUrl = await stageDataUrlMedia(opts.userId, `data:image/png;base64,${img.b64}`);
+    } else if (img.url) {
+      publicUrl = await ensurePublicMediaUrl(opts.userId, img.url);
+    }
+    if (!publicUrl) return { fuente, generada: false };
+    return { fuente: { ...fuente, imagen: publicUrl, mediaTipo: "imagen" }, generada: true };
+  } catch {
+    return { fuente, generada: false };
+  }
+}
+
+/** «Hoy» es hoy: un único post hoy, a la siguiente hora en punto +1. */
+export function instanteHoy(now: Date, tzOffsetMin: number): Date | undefined {
+  const local = new Date(now.getTime() + tzOffsetMin * 60000);
+  const candidata = Date.UTC(
+    local.getUTCFullYear(),
+    local.getUTCMonth(),
+    local.getUTCDate(),
+    local.getUTCHours() + 2,
+    0,
+    0,
+  );
+  const cand = new Date(candidata - tzOffsetMin * 60000);
+  const candLocal = new Date(cand.getTime() + tzOffsetMin * 60000);
+  if (candLocal.getUTCDate() !== local.getUTCDate()) return undefined;
+  if (cand.getTime() <= now.getTime()) return undefined;
+  return cand;
+}
+
 export async function buildWeek(opts: {
   fuente: PlanFuente;
   negocio?: string;
@@ -622,8 +682,11 @@ export async function buildWeek(opts: {
   channels: PlannerChannel[];
   aprendizaje: Aprendizaje;
   casa: boolean;
+  userId?: string;
+  instanteUnico?: Date;
 }): Promise<PlanWeek> {
-  const { fuente, semana, nivel, now, tzOffsetMin, channels, aprendizaje, casa } = opts;
+  const { semana, nivel, now, tzOffsetMin, channels, aprendizaje, casa } = opts;
+  let fuente = opts.fuente;
   let nicho: NichoKey;
   if (fuente.tipo === "link") {
     nicho = inferNichoFromText(`${fuente.titulo ?? ""} ${fuente.texto ?? ""}`);
@@ -632,6 +695,20 @@ export async function buildWeek(opts: {
     nicho = inferred !== "general" ? inferred : opts.nichoDefecto;
   } else {
     nicho = opts.nichoDefecto;
+  }
+
+  // Sin imagen ni video, la IA genera la imagen del post (marca + nicho).
+  let imagenGenerada = false;
+  if (!fuente.imagen && !fuente.video) {
+    const aseg = await asegurarImagen({
+      userId: opts.userId,
+      fuente,
+      nicho,
+      negocio: opts.negocio,
+      casa,
+    });
+    fuente = aseg.fuente;
+    imagenGenerada = aseg.generada;
   }
 
   const mediaTipo: "imagen" | "video" | "texto" =
@@ -645,7 +722,9 @@ export async function buildWeek(opts: {
 
   const ranges = weekRanges(now, tzOffsetMin);
   const range = ranges[semana - 1];
-  const instants = slotInstants(range, now, tzOffsetMin, aprendizaje.dias, aprendizaje.hora);
+  const instants = opts.instanteUnico
+    ? [opts.instanteUnico]
+    : slotInstants(range, now, tzOffsetMin, aprendizaje.dias, aprendizaje.hora);
   const cuentaPrincipal = channels.find((c) => c.red === redes[0])?.nombre ?? "PubliVende";
 
   const slots: PlanSlot[] = [];
@@ -664,9 +743,11 @@ export async function buildWeek(opts: {
   }
 
   let nota: string | undefined;
-  if (mediaTipo === "texto") {
+  if (imagenGenerada) {
+    nota = "Generé la imagen de esta semana con IA (enfoque de marca): sale en Facebook e Instagram. Con video entra también a TikTok y YouTube.";
+  } else if (mediaTipo === "texto") {
     nota =
-      "Sin imagen ni video, esta semana sale solo en Facebook. Si me pasas una imagen, la agrego a Instagram; con video entra también a TikTok y YouTube.";
+      "Sin imagen ni video, esta semana sale solo en Facebook. Adjunta tu imagen con el clip del chat y la agrego a Instagram; con video entra también a TikTok y YouTube.";
   } else if (mediaTipo === "imagen") {
     nota = "Con imagen sale en Facebook e Instagram. Si tienes el video, entra también a TikTok y YouTube.";
   }
@@ -759,12 +840,25 @@ export async function preparePublishNow(opts: {
   } else {
     nicho = opts.nichoDefecto;
   }
+  const fuenteConImagen = (
+    await asegurarImagen({
+      userId: opts.user.id,
+      fuente,
+      nicho,
+      negocio: opts.user.nombreNegocio ?? undefined,
+      casa,
+    })
+  ).fuente;
   const mediaTipo: "imagen" | "video" | "texto" =
-    fuente.tipo === "link" ? (fuente.mediaTipo ?? "texto") : fuente.imagen ? "imagen" : "texto";
+    fuenteConImagen.tipo === "link"
+      ? (fuenteConImagen.mediaTipo ?? "texto")
+      : fuenteConImagen.imagen
+        ? "imagen"
+        : "texto";
   const redes = redesForMedia(mediaTipo, channels);
   const cuentaPrincipal = channels.find((c) => c.red === redes[0])?.nombre ?? "PubliVende";
   const built = await buildCopy({
-    fuente,
+    fuente: fuenteConImagen,
     nicho,
     fecha: now,
     indice: 0,
@@ -789,6 +883,7 @@ export async function applyChatMessage(opts: {
   user: DbUser;
   draft: PlanDraft;
   mensaje: string;
+  mediaUrl?: string;
   fuenteImportada?: PlanFuente | null;
   tzOffsetMin: number;
   now: Date;
@@ -832,6 +927,9 @@ export async function applyChatMessage(opts: {
         draft,
       };
     }
+    if (opts.mediaUrl) {
+      fuenteYa = { ...fuenteYa, imagen: opts.mediaUrl, mediaTipo: "imagen" };
+    }
     return {
       respuesta:
         "Perfecto: lo publico ahora mismo en las cuentas oficiales de PubliVende. Dame un momento…",
@@ -858,6 +956,32 @@ export async function applyChatMessage(opts: {
   let semanaObjetivo =
     intent.semana ?? draft.semanas.find((w) => !w.fuente)?.semana ?? undefined;
 
+  // [MEDIOS — 2026-11-29] Imagen adjunta en el chat (clip o pegar): si el
+  // mensaje trae fuente, la imagen va en esa fuente; si no, se aplica a
+  // la semana que ya tiene contenido (o se crea la semana con la imagen).
+  if (opts.mediaUrl) {
+    if (fuente) {
+      fuente = {
+        ...fuente,
+        imagen: opts.mediaUrl,
+        mediaTipo: fuente.video ? "video" : "imagen",
+      };
+    } else {
+      const wT = semanaDe(
+        semanaObjetivo ??
+          intent.semana ??
+          draft.semanas.find((w) => w.fuente)?.semana ??
+          1,
+      );
+      if (wT.fuente) {
+        fuente = { ...wT.fuente, imagen: opts.mediaUrl, mediaTipo: "imagen" };
+      } else {
+        fuente = { tipo: "tema", tema: "", imagen: opts.mediaUrl, mediaTipo: "imagen" };
+      }
+      semanaObjetivo = wT.semana;
+    }
+  }
+
   if (!fuente || !semanaObjetivo) {
     const cuotaTxt = await lineaCuota(user, draft, casa);
     return {
@@ -881,6 +1005,9 @@ export async function applyChatMessage(opts: {
     channels,
     aprendizaje,
     casa,
+    userId: user.id,
+    instanteUnico:
+      intent.hoy && semanaObjetivo === 1 ? instanteHoy(now, tzOffsetMin) : undefined,
   };
   let built = await buildWeek({ ...buildArgs, semana: semanaObjetivo });
   let rodada = "";
