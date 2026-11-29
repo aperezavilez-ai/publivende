@@ -125,7 +125,7 @@ const CONSEJO_POR_NICHO: Record<string, string> = {
     "publica con constancia, no con prisa: tres publicaciones buenas por semana venden más que diez hechas al aventón",
 };
 
-function invitationSuffix(nicho: NichoKey): string {
+export function invitationSuffix(nicho: NichoKey): string {
   const tema =
     nicho === "general"
       ? "tu giro"

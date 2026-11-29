@@ -17,6 +17,7 @@ import { Route as PrivacidadRouteImport } from './routes/privacidad'
 import { Route as TerminosRouteImport } from './routes/terminos'
 import { Route as AppBibliotecaRouteImport } from './routes/_app.biblioteca'
 import { Route as AppCalendarioRouteImport } from './routes/_app.calendario'
+import { Route as AppCampanaRouteImport } from './routes/_app.campana'
 import { Route as AppConectarRedesRouteImport } from './routes/_app.conectar-redes'
 import { Route as AppConfiguracionRouteImport } from './routes/_app.configuracion'
 import { Route as AppDashboardRouteImport } from './routes/_app.dashboard'
@@ -81,6 +82,11 @@ const AppBibliotecaRoute = AppBibliotecaRouteImport.update({
 const AppCalendarioRoute = AppCalendarioRouteImport.update({
   id: '/calendario',
   path: '/calendario',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppCampanaRoute = AppCampanaRouteImport.update({
+  id: '/campana',
+  path: '/campana',
   getParentRoute: () => AppRoute,
 } as any)
 const AppConectarRedesRoute = AppConectarRedesRouteImport.update({
@@ -223,6 +229,7 @@ export interface FileRoutesByFullPath {
   '/terminos': typeof TerminosRoute
   '/biblioteca': typeof AppBibliotecaRoute
   '/calendario': typeof AppCalendarioRoute
+  '/campana': typeof AppCampanaRoute
   '/conectar-redes': typeof AppConectarRedesRoute
   '/configuracion': typeof AppConfiguracionRoute
   '/dashboard': typeof AppDashboardRoute
@@ -258,6 +265,7 @@ export interface FileRoutesByTo {
   '/terminos': typeof TerminosRoute
   '/biblioteca': typeof AppBibliotecaRoute
   '/calendario': typeof AppCalendarioRoute
+  '/campana': typeof AppCampanaRoute
   '/conectar-redes': typeof AppConectarRedesRoute
   '/configuracion': typeof AppConfiguracionRoute
   '/dashboard': typeof AppDashboardRoute
@@ -295,6 +303,7 @@ export interface FileRoutesById {
   '/terminos': typeof TerminosRoute
   '/_app/biblioteca': typeof AppBibliotecaRoute
   '/_app/calendario': typeof AppCalendarioRoute
+  '/_app/campana': typeof AppCampanaRoute
   '/_app/conectar-redes': typeof AppConectarRedesRoute
   '/_app/configuracion': typeof AppConfiguracionRoute
   '/_app/dashboard': typeof AppDashboardRoute
@@ -332,6 +341,7 @@ export interface FileRouteTypes {
     | '/terminos'
     | '/biblioteca'
     | '/calendario'
+    | '/campana'
     | '/conectar-redes'
     | '/configuracion'
     | '/dashboard'
@@ -367,6 +377,7 @@ export interface FileRouteTypes {
     | '/terminos'
     | '/biblioteca'
     | '/calendario'
+    | '/campana'
     | '/conectar-redes'
     | '/configuracion'
     | '/dashboard'
@@ -403,6 +414,7 @@ export interface FileRouteTypes {
     | '/terminos'
     | '/_app/biblioteca'
     | '/_app/calendario'
+    | '/_app/campana'
     | '/_app/conectar-redes'
     | '/_app/configuracion'
     | '/_app/dashboard'
@@ -513,6 +525,13 @@ declare module '@tanstack/react-router' {
       path: '/calendario'
       fullPath: '/calendario'
       preLoaderRoute: typeof AppCalendarioRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/campana': {
+      id: '/_app/campana'
+      path: '/campana'
+      fullPath: '/campana'
+      preLoaderRoute: typeof AppCampanaRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/conectar-redes': {
@@ -703,6 +722,7 @@ declare module '@tanstack/react-router' {
 interface AppRouteChildren {
   AppBibliotecaRoute: typeof AppBibliotecaRoute
   AppCalendarioRoute: typeof AppCalendarioRoute
+  AppCampanaRoute: typeof AppCampanaRoute
   AppConectarRedesRoute: typeof AppConectarRedesRoute
   AppConfiguracionRoute: typeof AppConfiguracionRoute
   AppDashboardRoute: typeof AppDashboardRoute
@@ -716,6 +736,7 @@ interface AppRouteChildren {
 const AppRouteChildren: AppRouteChildren = {
   AppBibliotecaRoute: AppBibliotecaRoute,
   AppCalendarioRoute: AppCalendarioRoute,
+  AppCampanaRoute: AppCampanaRoute,
   AppConectarRedesRoute: AppConectarRedesRoute,
   AppConfiguracionRoute: AppConfiguracionRoute,
   AppDashboardRoute: AppDashboardRoute,

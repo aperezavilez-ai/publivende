@@ -2,7 +2,7 @@ import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Calendar, BarChart3, Settings, LogOut,
   FolderOpen, Menu,
-  Radio, Layers, Rocket, AlertTriangle, PlugZap,
+  Radio, Layers, Rocket, AlertTriangle, PlugZap, Megaphone,
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 import { useAuth } from "@/lib/mock/auth";
@@ -191,6 +191,19 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <Rocket className={cn("w-4 h-4 shrink-0", isActive("/red") ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
                 <span>Red PubliVende</span>
+              </Link>
+              <Link
+                to="/campana"
+                onClick={closeMenu}
+                className={cn(
+                  "flex items-center gap-2.5 px-3 py-2 rounded-[10px] text-[13px] transition-all group",
+                  isActive("/campana")
+                    ? "bg-accent text-accent-foreground font-semibold"
+                    : "text-muted-foreground font-medium hover:text-foreground hover:bg-muted",
+                )}
+              >
+                <Megaphone className={cn("w-4 h-4 shrink-0", isActive("/campana") ? "text-primary" : "text-muted-foreground group-hover:text-foreground")} />
+                <span>Campaña interna</span>
               </Link>
             </>
           )}

@@ -38,6 +38,21 @@ export interface ScheduleMeta {
     canal_id: string;
     generado_at: string;
   };
+  /** Publicación creada por la Campaña interna de la casa (crecimiento propio, 2026-11-28). */
+  campana?: {
+    /** Nicho canónico (id de market_niches) al que va dirigido el post. */
+    nicho: string;
+    /** Nivel de compartida elegido: local | estatal | nacional | global. */
+    nivel: "local" | "estatal" | "nacional" | "global";
+    /** "ia" = generado con el motor de IA; "reglas" = plantilla por nicho. */
+    fuente: "ia" | "reglas";
+    /** Tema libre que pidió el admin, si lo hubo. */
+    tema?: string;
+    /** Alcance potencial estimado del nicho a ese nivel (banco de comunidades). */
+    alcance_min: number;
+    alcance_max: number;
+    generado_at: string;
+  };
   /** Publicación creada por el piloto automático. */
   autopilot?: {
     estado: "pendiente" | "aprobado";
