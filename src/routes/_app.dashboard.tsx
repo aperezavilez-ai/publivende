@@ -387,6 +387,92 @@ function CabinaDifusion() {
 
   const programadosVisibles = (panel?.programados ?? []).filter((p) => p.casa === casa);
 
+  // [PLAN A LA DERECHA - 2026-11-29] El plan de accion vive A LA
+  // DERECHA de la publicacion, en su misma tarjeta, no abajo: se
+  // aprueba sin bajar ni subir. Los botones de Publicar y Semana
+  // de la tarjeta solo aparecen cuando el plan de esta publicacion
+  // ya fue autorizado (su semana ya quedo en el borrador).
+  const propuestaEsDeEstaFuente =
+    !!draft.propuesta && !!fuenteActual && draft.propuesta.fuente.url === fuenteActual.url;
+  const planAutorizado =
+    !!fuenteActual &&
+    draft.semanas.some((w) => !!w.fuente?.url && w.fuente.url === fuenteActual.url);
+  const tarjetaPlan = draft.propuesta ? (
+    <div>
+          <p className="text-sm font-semibold">
+            Plan de acción — esperando tu aprobación (nada se ha{" "}
+            {draft.propuesta.publicarAhora ? "publicado" : "programado"})
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {draft.propuesta.fuente.negocio || "Tu negocio"} ·{" "}
+            {draft.propuesta.semanaPlan.detecto ?? ""} · Nivel {draft.propuesta.nivel} ·{" "}
+            {draft.propuesta.origenHorario === "tuyo"
+              ? "días y hora puestos por ti"
+              : draft.propuesta.origenHorario === "historial"
+                ? "días y hora de tu historial medido"
+                : "días y hora de la plantilla inicial (aún sin historial medido)"}
+          </p>
+          <div className="mt-3 space-y-2">
+            {draft.propuesta.semanaPlan.slots.map((s, i) => (
+              <div key={i} className="rounded-md bg-muted/50 p-3 text-xs">
+                <p className="font-medium">
+                  {new Date(s.fecha).toLocaleString("es-MX", {
+                    weekday: "long",
+                    day: "numeric",
+                    month: "short",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}{" "}
+                  — sale en: {s.redes.join(", ")}
+                </p>
+                <p className="mt-1 whitespace-pre-wrap">{s.copy}</p>
+              </div>
+            ))}
+          </div>
+          {draft.propuesta.semanaPlan.nota && (
+            <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
+              {draft.propuesta.semanaPlan.nota}
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={enviando || publicando}
+              onClick={() =>
+                void hablarConIa(
+                  draft.propuesta!.publicarAhora ? "publícalo ya" : "sí, prográmalo",
+                  null,
+                )
+              }
+            >
+              {draft.propuesta.publicarAhora ? "Sí, publicar ahora" : "Sí, programar así"}
+            </Button>
+            {!draft.propuesta.publicarAhora && (
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={enviando || publicando}
+                onClick={() => void hablarConIa("publícalo ya", null)}
+              >
+                Publicar ahora
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={enviando}
+              onClick={() => void hablarConIa("cancela el plan", null)}
+            >
+              Descartar
+            </Button>
+          </div>
+          <p className="mt-2 text-[11px] text-muted-foreground">
+            O corrígelo en el chat: «los martes y jueves a las 18:00», «sin tiktok», «a nivel
+            local»…
+          </p>
+    </div>
+  ) : null;
+
   return (
     <div className="mx-auto w-full max-w-6xl px-4 py-6">
       {/* Encabezado: saldo siempre visible */}
@@ -601,27 +687,38 @@ function CabinaDifusion() {
               linkUrl={fuenteActual.url}
             />
             <div className="flex flex-col justify-center gap-3">
-              <p className="text-sm text-muted-foreground">
-                La IA ya lo analizó. Dime en el chat — o con estos botones — qué hago con él:
-              </p>
-              <div className="flex flex-col gap-2">
-                <Button onClick={publicarActualYa} disabled={publicando || enviando} className="gap-1.5 self-start">
-                  <Rocket className="h-4 w-4" /> Publicar ahora
-                </Button>
-                <div className="flex flex-nowrap gap-2">
-                  {[1, 2, 3, 4].map((n) => (
-                    <Button
-                      key={n}
-                      variant="outline"
-                      className="flex-1"
-                      onClick={() => asignarSemana(n)}
-                      disabled={enviando || publicando}
-                    >
-                      Semana {n}
+              {propuestaEsDeEstaFuente ? (
+                <div className="rounded-lg border-2 border-primary/60 p-3">{tarjetaPlan}</div>
+              ) : planAutorizado ? (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    El plan de esta publicación ya está autorizado. ¿Qué sigue?
+                  </p>
+                  <div className="flex flex-col gap-2">
+                    <Button onClick={publicarActualYa} disabled={publicando || enviando} className="gap-1.5 self-start">
+                      <Rocket className="h-4 w-4" /> Publicar ahora
                     </Button>
-                  ))}
-                </div>
-              </div>
+                    <div className="flex flex-nowrap gap-2">
+                      {[1, 2, 3, 4].map((n) => (
+                        <Button
+                          key={n}
+                          variant="outline"
+                          className="flex-1"
+                          onClick={() => asignarSemana(n)}
+                          disabled={enviando || publicando}
+                        >
+                          Semana {n}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  La IA ya lo analizó. Su plan de acción aparecerá aquí mismo, a la derecha de la
+                  publicación, para aprobarlo o corregirlo en el chat — sin bajar ni subir.
+                </p>
+              )}
               {panel && (
                 <p className="text-xs text-muted-foreground">
                   Sale en:{" "}
@@ -665,83 +762,11 @@ function CabinaDifusion() {
         </Card>
       )}
 
-      {/* [PLAN DE ACCION] La propuesta de la IA, a la vista y en
-          espera: NADA de esto esta programado ni publicado hasta
-          que Luis lo apruebe con los botones o en el chat. */}
-      {draft.propuesta && (
-        <Card className="mt-4 border-2 border-primary/60 p-4">
-          <p className="text-sm font-semibold">
-            Plan de acción — esperando tu aprobación (nada se ha{" "}
-            {draft.propuesta.publicarAhora ? "publicado" : "programado"})
-          </p>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {draft.propuesta.fuente.negocio || "Tu negocio"} ·{" "}
-            {draft.propuesta.semanaPlan.detecto ?? ""} · Nivel {draft.propuesta.nivel} ·{" "}
-            {draft.propuesta.origenHorario === "tuyo"
-              ? "días y hora puestos por ti"
-              : draft.propuesta.origenHorario === "historial"
-                ? "días y hora de tu historial medido"
-                : "días y hora de la plantilla inicial (aún sin historial medido)"}
-          </p>
-          <div className="mt-3 space-y-2">
-            {draft.propuesta.semanaPlan.slots.map((s, i) => (
-              <div key={i} className="rounded-md bg-muted/50 p-3 text-xs">
-                <p className="font-medium">
-                  {new Date(s.fecha).toLocaleString("es-MX", {
-                    weekday: "long",
-                    day: "numeric",
-                    month: "short",
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  })}{" "}
-                  — sale en: {s.redes.join(", ")}
-                </p>
-                <p className="mt-1 whitespace-pre-wrap">{s.copy}</p>
-              </div>
-            ))}
-          </div>
-          {draft.propuesta.semanaPlan.nota && (
-            <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
-              {draft.propuesta.semanaPlan.nota}
-            </p>
-          )}
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              disabled={enviando || publicando}
-              onClick={() =>
-                void hablarConIa(
-                  draft.propuesta!.publicarAhora ? "publícalo ya" : "sí, prográmalo",
-                  null,
-                )
-              }
-            >
-              {draft.propuesta.publicarAhora ? "Sí, publicar ahora" : "Sí, programar así"}
-            </Button>
-            {!draft.propuesta.publicarAhora && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={enviando || publicando}
-                onClick={() => void hablarConIa("publícalo ya", null)}
-              >
-                Publicar ahora
-              </Button>
-            )}
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={enviando}
-              onClick={() => void hablarConIa("cancela el plan", null)}
-            >
-              Descartar
-            </Button>
-          </div>
-          <p className="mt-2 text-[11px] text-muted-foreground">
-            O corrígelo en el chat: «los martes y jueves a las 18:00», «sin tiktok», «a nivel
-            local»…
-          </p>
-        </Card>
+      {/* [PLAN DE ACCION] Si la propuesta NO es de la publicacion en
+          pantalla (p. ej. un tema sin link), su tarjeta vive aqui;
+          si es de esta publicacion, va a su derecha, en su tarjeta. */}
+      {draft.propuesta && !propuestaEsDeEstaFuente && (
+        <Card className="mt-4 border-2 border-primary/60 p-4">{tarjetaPlan}</Card>
       )}
 
       {/* Nivel de alcance: las 4 opciones, en horizontal */}
