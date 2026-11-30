@@ -381,14 +381,35 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   const totalChunks = Math.max(1, Math.ceil(size / MAX_CHUNK));
   const chunkSize = Math.ceil(size / totalChunks);
 
-  // [TIKTOK SANDBOX — 2026-11-30] La app sigue sin revision de
-  // Produccion (llave Sandbox, empieza con «sb»): TikTok SOLO
-  // permite publicar en PRIVADO (SELF_ONLY) a las apps no
-  // auditadas; pedir PUBLIC_TO_EVERYONE mato la publicacion con
-  // su error generico de «integration guidelines» (medido el
-  // 2026-11-30). En Sandbox se publica privado y se DECLARA;
-  // con las llaves de Produccion (Fase 2) vuelve solo a publico.
+  // [TIKTOK NIVELES — 2026-11-30] Nada de adivinar el nivel por la
+  // llave: se le pregunta a TikTok que niveles permite ESTA cuenta
+  // con ESTA app (creator_info) y se usa el mayor permitido. A una
+  // app sin revision solo le ofrece SELF_ONLY; con Produccion
+  // aprobada ofrece PUBLIC_TO_EVERYONE y se vuelve solo a publico.
+  // Los niveles ofrecidos quedan escritos en el resultado: si la
+  // publicacion falla, el error dice que permitia TikTok.
+  let nivelesPermitidos: string[] = [];
+  try {
+    const ciRes = await fetch("https://open.tiktokapis.com/v2/post/publish/creator_info/query/", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.accessToken}`,
+        "Content-Type": "application/json; charset=UTF-8",
+      },
+      body: "{}",
+    });
+    const ciJson = (await ciRes.json()) as { data?: { privacy_level_options?: string[] } };
+    nivelesPermitidos = ciJson.data?.privacy_level_options ?? [];
+  } catch {
+    /* sin creator_info se cae al criterio por la llave */
+  }
   const esSandbox = (process.env.TIKTOK_CLIENT_KEY ?? "").startsWith("sb");
+  const nivelElegido = nivelesPermitidos.includes("PUBLIC_TO_EVERYONE")
+    ? "PUBLIC_TO_EVERYONE"
+    : nivelesPermitidos.includes("SELF_ONLY")
+      ? "SELF_ONLY"
+      : (nivelesPermitidos[0] ?? (esSandbox ? "SELF_ONLY" : "PUBLIC_TO_EVERYONE"));
+  const salePrivado = nivelElegido !== "PUBLIC_TO_EVERYONE";
 
   const initRes = await fetch("https://open.tiktokapis.com/v2/post/publish/video/init/", {
     method: "POST",
@@ -399,7 +420,7 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
     body: JSON.stringify({
       post_info: {
         title: input.copy.slice(0, 150),
-        privacy_level: esSandbox ? "SELF_ONLY" : "PUBLIC_TO_EVERYONE",
+        privacy_level: nivelElegido,
         disable_duet: false,
         disable_comment: false,
         disable_stitch: false,
@@ -417,7 +438,12 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
     error?: { message?: string };
   };
   if (!initJson.data?.publish_id || !initJson.data?.upload_url) {
-    return { red: "tiktok", surface: "fyp", ok: false, error: initJson.error?.message ?? "TikTok init falló" };
+    return {
+      red: "tiktok",
+      surface: "fyp",
+      ok: false,
+      error: `${initJson.error?.message ?? "TikTok init falló"} (TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; se eligió: ${nivelElegido})`,
+    };
   }
   for (let i = 0; i < totalChunks; i++) {
     const start = i * chunkSize;
@@ -456,7 +482,9 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   return {
     red: "tiktok",
     surface: "fyp",
-    channel_name: esSandbox ? "For You Page (privado: app en Sandbox)" : "For You Page",
+    channel_name: salePrivado
+      ? "For You Page (privado: TikTok solo permite privado a esta app/cuenta)"
+      : "For You Page",
     external_id: initJson.data.publish_id,
     ok: true,
   };

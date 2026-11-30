@@ -85,6 +85,11 @@ interface GraphPost {
   id?: string;
   from?: { id?: string; name?: string };
   message?: string;
+  /** En un nodo VIDEO (lo que resuelve un link /reel/ o /videos/) el
+   * texto vive en description y el ARCHIVO en source, arriba del
+   * objeto — no en message ni en attachments. */
+  description?: string;
+  source?: string;
   full_picture?: string;
   picture?: string;
   permalink_url?: string;
@@ -93,6 +98,8 @@ interface GraphPost {
       type?: string;
       title?: string;
       url?: string;
+      /** En un post COMPARTIDO, el objeto original vive en target. */
+      target?: { id?: string };
       media?: { image?: { src?: string; height?: number; width?: number }; source?: string };
       subattachments?: { data?: Array<{ media?: { image?: { src?: string }; source?: string } }> };
     }>;
@@ -124,6 +131,11 @@ function imageFromPost(post: GraphPost): string {
  * (imageFromPost) y la difusión lo trataba como foto en todas las redes.
  */
 function videoFromPost(post: GraphPost): string {
+  // [NODO VIDEO — 2026-11-30] Un link /reel/ resuelve al nodo VIDEO:
+  // su archivo es el campo source del propio objeto. Pedirlo solo
+  // dentro de attachments era dejar el archivo sin leer aunque
+  // Facebook lo entregara.
+  if (post.source?.startsWith("http")) return post.source;
   const atts = post.attachments?.data ?? [];
   for (const att of atts) {
     if (att?.media?.source?.startsWith("http")) return att.media.source;
@@ -136,7 +148,7 @@ function videoFromPost(post: GraphPost): string {
 }
 
 const POST_FIELDS =
-  "from{id,name},message,full_picture,picture,permalink_url,created_time,attachments{media{image,source},subattachments{media{image,source}},type,title,url}";
+  "from{id,name},message,description,source,full_picture,picture,permalink_url,created_time,attachments{media{image,source},subattachments{media{image,source}},type,title,url,target{id}}";
 
 interface GraphPage {
   id: string;
@@ -194,10 +206,10 @@ async function fetchFromGraphApi(
   // conectada o de la primera de la cuenta, y un Reel de La Casa de
   // los Coolichis salio firmado «EditCore AI» (2026-11-29).
   const toResult = (post: GraphPost, pageName: string) => ({
-    caption: post.message ?? "",
+    caption: post.message ?? post.description ?? "",
     imageUrl: imageFromPost(post),
     videoUrl: videoFromPost(post),
-    title: post.message?.split("\n")[0]?.slice(0, 70),
+    title: (post.message ?? post.description)?.split("\n")[0]?.slice(0, 70),
     pageName: post.from?.name ?? pageName,
   });
 
@@ -226,19 +238,19 @@ async function fetchFromGraphApi(
     sumarToken(ownerPage?.access_token, `la pagina del link (${ownerPage?.name ?? "?"})`);
     sumarToken(userToken, "tu token de usuario");
     sumarToken(connectedPage.access_token, `la pagina conectada (${connectedPage.name})`);
-    const leerPost = async (token: string, etiqueta: string): Promise<GraphPost | null> => {
+    const leerPost = async (token: string, etiqueta: string, id: string = postId): Promise<GraphPost | null> => {
       try {
         const res = await fetch(
-          `https://graph.facebook.com/v21.0/${postId}?fields=${POST_FIELDS}&access_token=${encodeURIComponent(token)}`,
+          `https://graph.facebook.com/v21.0/${id}?fields=${POST_FIELDS}&access_token=${encodeURIComponent(token)}`,
         );
         const post = (await res.json()) as GraphPost & { error?: { message?: string } };
         if (post.error) {
           huella.push(`con ${etiqueta}: Graph rechazo la lectura (${post.error.message ?? "error sin mensaje"})`);
           return null;
         }
-        if (post.message || imageFromPost(post) || videoFromPost(post)) {
+        if (post.message || post.description || imageFromPost(post) || videoFromPost(post)) {
           huella.push(
-            `con ${etiqueta}: post leido — autor «${post.from?.name ?? "?"}» (id ${post.from?.id ?? "?"}), adjuntos ${post.attachments?.data?.length ?? 0}, archivo de video ${videoFromPost(post) ? "SI llego" : "NO llego"}`,
+            `con ${etiqueta}: post leido — autor «${post.from?.name ?? "?"}» (id ${post.from?.id ?? "?"}), adjuntos ${post.attachments?.data?.length ?? 0}, source directo ${post.source ? "si" : "no"}, archivo de video ${videoFromPost(post) ? "SI llego" : "NO llego"}`,
           );
           return post;
         }
@@ -268,14 +280,39 @@ async function fetchFromGraphApi(
           : `el autor («${sinVideo.from?.name ?? "?"}», id ${sinVideo.from?.id ?? "?"}) NO esta entre tus paginas administradas`,
       );
       if (duena && !tokensProbados.has(duena.access_token)) {
+        tokensProbados.add(duena.access_token);
         const post = await leerPost(duena.access_token, `re-lectura con la pagina duena (${duena.name})`);
-        if (post) {
-          huella.push(
-            videoFromPost(post)
-              ? "veredicto: el video real llego con la llave de su pagina duena"
-              : "veredicto: ni con la llave de su pagina duena llego el archivo — solo la portada",
-          );
+        if (post && videoFromPost(post)) {
+          huella.push("veredicto: el video real llego con la llave de su pagina duena");
           return { post: toResult(post, duena.name), huella: huella.join(" · ") };
+        }
+      }
+      // [COMPARTIDO — 2026-11-30] Si el post leido es un COMPARTIDO,
+      // el archivo vive en el objeto ORIGINAL (attachments.target):
+      // se lee ese objeto con la escalera y, si su autor es otra
+      // pagina administrada, tambien con la llave de esa pagina.
+      const targetId = sinVideo.attachments?.data?.find((a) => a.target?.id)?.target?.id;
+      if (targetId && targetId !== postId) {
+        huella.push(`el post es un compartido: se lee el original (${targetId})`);
+        let original: GraphPost | null = null;
+        for (const { token, etiqueta } of escalera) {
+          const post = await leerPost(token, `${etiqueta} sobre el original`, targetId);
+          if (!post) continue;
+          if (videoFromPost(post)) {
+            huella.push("veredicto: el video real llego desde el post original compartido");
+            return { post: toResult(post, connectedPage.name), huella: huella.join(" · ") };
+          }
+          original = original ?? post;
+        }
+        if (original) {
+          const duenaOriginal = original.from?.id ? pages.find((p) => p.id === original.from!.id) : undefined;
+          if (duenaOriginal && !tokensProbados.has(duenaOriginal.access_token)) {
+            const post = await leerPost(duenaOriginal.access_token, `el original con su pagina duena (${duenaOriginal.name})`, targetId);
+            if (post && videoFromPost(post)) {
+              huella.push("veredicto: el video real llego del original con la llave de su pagina duena");
+              return { post: toResult(post, duenaOriginal.name), huella: huella.join(" · ") };
+            }
+          }
         }
       }
       huella.push("veredicto: solo llego la portada, sin archivo de video");
