@@ -320,6 +320,43 @@ async function fetchFromGraphApi(
     }
   }
 
+  // 1.5) [POST DE PERFIL — 2026-11-30] Si el link es un post del
+  // PERFIL personal del usuario (facebook.com/<usuario>/posts/...),
+  // ninguna pagina lo trae: vive en /me/posts con SU token de
+  // usuario. Requiere el permiso user_posts; si Meta lo niega, el
+  // diagnostico lo dice con su remedio en vez de caer al respaldo
+  // generico, que era lo que volvia VACIO este tipo de link (la
+  // sonda OG tampoco ve posts de perfil sin sesion: probado).
+  if (postId) {
+    try {
+      const meRes = await fetch(
+        "https://graph.facebook.com/v21.0/me/posts?fields=" + POST_FIELDS + "&limit=25&access_token=" + userToken,
+      );
+      const meJson = (await meRes.json()) as { data?: GraphPost[]; error?: { message?: string } };
+      if (meJson.error) {
+        huella.push(`tus posts de perfil: Graph rechazo la lectura (${meJson.error.message ?? "sin mensaje"})`);
+        if (/user_posts|permission/i.test(meJson.error.message ?? "")) {
+          return {
+            diag: "Este link es un post de tu PERFIL personal y tu conexion de Facebook aun no tiene el permiso para leer tus propios posts (user_posts). Reconecta Facebook en Conectar redes, acepta el permiso nuevo y pega el link otra vez.",
+            huella: huella.join(" · "),
+          };
+        }
+      } else {
+        const propios = meJson.data ?? [];
+        const mio = propios.find((p) => p.permalink_url?.includes(postId) || p.id === postId);
+        huella.push(
+          `tus posts de perfil: ${propios.length} recientes leidos — el del link ${mio ? "SI aparecio" : "no aparecio"}`,
+        );
+        if (mio) {
+          huella.push(`veredicto: el contenido llego de tu perfil — archivo de video ${videoFromPost(mio) ? "SI llego" : "NO llego"}`);
+          return { post: toResult(mio, mio.from?.name ?? "tu perfil"), huella: huella.join(" · ") };
+        }
+      }
+    } catch {
+      huella.push("tus posts de perfil: la lectura no respondio");
+    }
+  }
+
   // 2) Respaldo: posts recientes de la página dueña (o la conectada)
   const listPage = ownerPage ?? connectedPage;
   const postsRes = await fetch(
