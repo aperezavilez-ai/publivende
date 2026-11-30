@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { getWhatsAppConfig } from "@/server/config";
 import { findUserIdByPhoneNumberId } from "@/server/whatsapp/accounts";
 import { processWhatsAppWebhook } from "@/server/whatsapp/inbound";
@@ -20,7 +21,25 @@ export const Route = createFileRoute("/api/webhook/whatsapp")({
         return new Response("Forbidden", { status: 403 });
       },
       POST: async ({ request }) => {
-        const body = (await request.json()) as {
+        // [FIRMA — 2026-11-30] Si META_APP_SECRET esta configurada,
+        // Meta firma cada aviso con x-hub-signature-256 (HMAC del
+        // cuerpo crudo) y un aviso sin firma valida se rechaza: sin
+        // esto, cualquiera podia fingir un mensaje de WhatsApp.
+        // Sin la variable, el comportamiento anterior se mantiene
+        // para no romper el Vendedor IA en vivo.
+        const rawBody = await request.text();
+        const appSecret = process.env.META_APP_SECRET;
+        if (appSecret) {
+          const firma = request.headers.get("x-hub-signature-256") ?? "";
+          const esperada =
+            "sha256=" + createHmac("sha256", appSecret).update(rawBody).digest("hex");
+          const a = Buffer.from(firma);
+          const b = Buffer.from(esperada);
+          if (a.length !== b.length || !timingSafeEqual(a, b)) {
+            return new Response("Invalid signature", { status: 401 });
+          }
+        }
+        let body: {
           entry?: {
             changes?: {
               value?: {
@@ -36,6 +55,11 @@ export const Route = createFileRoute("/api/webhook/whatsapp")({
             }[];
           }[];
         };
+        try {
+          body = JSON.parse(rawBody) as typeof body;
+        } catch {
+          return new Response("OK", { status: 200 });
+        }
 
         const phoneNumberId = body.entry?.[0]?.changes?.[0]?.value?.metadata?.phone_number_id;
         const message = body.entry?.[0]?.changes?.[0]?.value?.messages?.[0];

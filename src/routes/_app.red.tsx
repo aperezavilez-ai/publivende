@@ -30,6 +30,7 @@ import {
   redReviewBoost,
   redSyncAdminAccountsToHub,
   redUpdateChannel,
+  redChannelHealthFn,
 } from "@/lib/api/red.functions";
 import { aiHealthFn } from "@/lib/api/planner.functions";
 import type { Red } from "@/lib/mock/types";
@@ -77,6 +78,19 @@ function RedPage() {
     ms: number;
     motivo?: string;
   } | null>(null);
+  // [SALUD DE LA RED — 2026-11-30] Sonda real de los tokens de las
+  // cuentas oficiales: una red caida se ve aqui ANTES de que una
+  // publicacion falle, con la causa.
+  const [saludRed, setSaludRed] = useState<{
+    checkedAt: string;
+    canales: Array<{
+      red: string;
+      nombre: string;
+      ok: boolean;
+      ms: number;
+      motivo?: string;
+    }>;
+  } | null>(null);
 
   async function load() {
     const token = getSessionToken();
@@ -103,6 +117,11 @@ function RedPage() {
           ms: res.ms,
           motivo: "motivo" in res ? res.motivo : undefined,
         });
+      }
+    });
+    void redChannelHealthFn({ data: { token } }).then((res) => {
+      if (res.ok && "canales" in res) {
+        setSaludRed({ checkedAt: res.checkedAt, canales: res.canales });
       }
     });
   }, [user?.is_admin]);
@@ -220,6 +239,33 @@ function RedPage() {
               {saludIa.motivo ? ` Causa: ${saludIa.motivo}` : ""}
             </span>
           )}
+        </div>
+      )}
+
+      {/* [SALUD DE LA RED] Tokens de las cuentas oficiales, en vivo */}
+      {saludRed && (
+        <div className="mb-4 rounded-lg border px-3 py-2 text-xs">
+          <div className="mb-1.5 flex items-center gap-2 font-medium">
+            Salud de la red — sonda de las {new Date(saludRed.checkedAt).toLocaleTimeString("es-MX")}
+          </div>
+          <div className="flex flex-col gap-1">
+            {saludRed.canales.map((c) => (
+              <span key={c.red} className="flex items-center gap-2">
+                <span className={cn("h-2 w-2 shrink-0 rounded-full", c.ok ? "bg-emerald-500" : "bg-red-500")} />
+                <span className="capitalize">{c.red}</span> — {c.nombre}:{" "}
+                {c.ok ? (
+                  <span>
+                    token <strong>vivo</strong> ({c.ms} ms)
+                  </span>
+                ) : (
+                  <span className="text-red-700">
+                    <strong>TOKEN CAÍDO</strong>
+                    {c.motivo ? ` — ${c.motivo}` : ""}
+                  </span>
+                )}
+              </span>
+            ))}
+          </div>
         </div>
       )}
 

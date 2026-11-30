@@ -18,6 +18,7 @@ import {
   type DbHubChannel,
 } from "@/server/red/channels";
 import { decryptSecretLenient } from "@/server/crypto/vault";
+import { probeNetworkHealth } from "@/server/red/health";
 import {
   boostQuota,
   createBoostRequest,
@@ -513,6 +514,23 @@ export const redPublishHubPost = createServerFn({ method: "POST" })
       return ok
         ? { ok: true as const, external_id: ok.external_id ?? null }
         : { ok: false as const, error: surfaces[0]?.error ?? "No se pudo publicar" };
+    } catch (err) {
+      return { ok: false as const, error: errorMessage(err) };
+    }
+  });
+
+/**
+ * [SALUD DE LA RED — 2026-11-30] Sonda real de los tokens de las
+ * cuentas oficiales (la misma prioridad que usa el publicador),
+ * visible solo al administrador en Red PubliVende.
+ */
+export const redChannelHealthFn = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ token: z.string() }))
+  .handler(async ({ data }) => {
+    try {
+      await requireAdmin(data.token);
+      const salud = await probeNetworkHealth();
+      return { ok: true as const, checkedAt: salud.checkedAt, canales: salud.canales };
     } catch (err) {
       return { ok: false as const, error: errorMessage(err) };
     }
