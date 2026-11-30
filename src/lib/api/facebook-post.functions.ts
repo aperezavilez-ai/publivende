@@ -385,31 +385,52 @@ async function fetchFromGraphApi(
     }
   }
 
-  // 2) Respaldo: posts recientes de la página dueña (o la conectada)
-  const listPage = ownerPage ?? connectedPage;
-  const postsRes = await fetch(
-    `https://graph.facebook.com/v21.0/${listPage.id}/published_posts?fields=${POST_FIELDS}&limit=25&access_token=${encodeURIComponent(listPage.access_token)}`,
-  );
-  huella.push(`el post no se leyo directo: se busco en los 25 recientes de ${listPage.name}`);
-  const postsJson = (await postsRes.json()) as { data?: GraphPost[]; error?: { message?: string } };
-  if (postsJson.error) {
-    return { diag: `Meta no dejó leer los posts de ${listPage.name}: ${postsJson.error.message ?? "sin acceso"}.`, huella: huella.join(" · ") };
+  // 2) Respaldo: buscar el post entre los recientes de TODAS las
+  // paginas administradas, cada una con SU token de pagina.
+  // [BARRIDO DE PAGINAS — 2026-11-30] Antes solo se buscaba en la
+  // pagina dueña (si el link traia su nombre) o en la conectada.
+  // Un link /reel/<id> no trae nombre: la busqueda caia en la
+  // pagina conectada (Publivende) aunque el post viviera en OTRA
+  // pagina del mismo dueño (La Casa de los Coolichis, que SI esta
+  // entre los canales), y la lectura directa del nodo la rechazo
+  // Meta con (#10) para los tokens que no son el de su pagina
+  // (huella en vivo del 2026-11-30). La lectura de una pagina
+  // sobre SUS posts con SU token es la mas permitida de Graph:
+  // ahi si entrega el archivo (attachments.media.source y el
+  // campo source del nodo). El match es por el id del post dentro
+  // del permalink; la forma anterior (finalUrl.includes(permalink))
+  // casi nunca coincidia por diferencia de formato. Cada pagina
+  // deja su resultado en la huella, con el mensaje de Meta si la
+  // lista es rechazada (antes ese error se iba al diag invisible).
+  const candidatas: GraphPage[] = [];
+  for (const p of [ownerPage, connectedPage, ...pages]) {
+    if (p && !candidatas.some((c) => c.id === p.id)) candidatas.push(p);
   }
-  const posts = postsJson.data ?? [];
   const hint = hintCaption?.slice(0, 40).toLowerCase();
-  const match =
-    posts.find((p) => p.permalink_url && finalUrl.includes(p.permalink_url)) ??
-    posts.find((p) => hint && p.message?.toLowerCase().includes(hint));
-
-  if (!match) {
-    huella.push("tampoco aparecio entre los 25 recientes");
-    return {
-      diag: `El post del link no está entre los 25 recientes de ${listPage.name}. Si es de otra página tuya, conecta esa página o usa su link directo (Compartir → Copiar enlace).`,
-      huella: huella.join(" · "),
-    };
+  for (const listPage of candidatas) {
+    const postsRes = await fetch(
+      `https://graph.facebook.com/v21.0/${listPage.id}/published_posts?fields=${POST_FIELDS}&limit=25&access_token=${encodeURIComponent(listPage.access_token)}`,
+    );
+    const postsJson = (await postsRes.json()) as { data?: GraphPost[]; error?: { message?: string } };
+    if (postsJson.error) {
+      huella.push(`en ${listPage.name}: Graph rechazo su lista de posts (${postsJson.error.message ?? "sin mensaje"})`);
+      continue;
+    }
+    const posts = postsJson.data ?? [];
+    const match =
+      posts.find((p) => postId && p.permalink_url?.includes(postId)) ??
+      posts.find((p) => postId && p.id?.includes(postId)) ??
+      posts.find((p) => hint && p.message?.toLowerCase().includes(hint));
+    if (match) {
+      huella.push(`encontrado entre los recientes de ${listPage.name} — archivo de video ${videoFromPost(match) ? "SI llego" : "NO llego"}`);
+      return { post: toResult(match, listPage.name), huella: huella.join(" · ") };
+    }
+    huella.push(`en ${listPage.name}: no aparecio entre sus ${posts.length} recientes`);
   }
-  huella.push(`encontrado entre los recientes — archivo de video ${videoFromPost(match) ? "SI llego" : "NO llego"}`);
-  return { post: toResult(match, listPage.name), huella: huella.join(" · ") };
+  return {
+    diag: "El post del link no aparecio entre los recientes de ninguna de tus paginas. Si es de una pagina que no administras, Facebook no entrega su archivo a esta app: pega el texto del post o sube su video en la Cabina y se difunde igual.",
+    huella: huella.join(" · "),
+  };
 }
 
 export const fetchFacebookPostContent = createServerFn({ method: "POST" })
