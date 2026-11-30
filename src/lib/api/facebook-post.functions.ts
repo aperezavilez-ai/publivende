@@ -206,18 +206,46 @@ async function fetchFromGraphApi(
         ),
       ),
     ];
-    for (const token of tokens) {
+    // [VIDEO DEL DUENO — 2026-11-30] El archivo de video
+    // (attachments.media.source) SOLO lo entrega el token de la
+    // pagina DUENA del post. Un link /reel/ no trae el nombre de
+    // la pagina en la URL, asi que la duena se identifica desde
+    // el propio post (from.id) contra la lista de paginas del
+    // usuario: si la primera lectura llega sin video, el post se
+    // RE-LEE con el token de SU pagina antes de rendirse a la
+    // portada. Antes el bucle devolvia el primer post con texto
+    // o foto (leido con el token de usuario) y el video real de
+    // los reels de sus otras paginas nunca llegaba.
+    const leerPost = async (token: string): Promise<GraphPost | null> => {
       try {
         const res = await fetch(
           `https://graph.facebook.com/v21.0/${postId}?fields=${POST_FIELDS}&access_token=${encodeURIComponent(token)}`,
         );
         const post = (await res.json()) as GraphPost & { error?: unknown };
-        if (!post.error && (post.message || imageFromPost(post) || videoFromPost(post))) {
-          return { post: toResult(post, ownerPage?.name ?? connectedPage.name) };
-        }
+        if (!post.error && (post.message || imageFromPost(post) || videoFromPost(post))) return post;
       } catch {
         /* siguiente token */
       }
+      return null;
+    };
+    let sinVideo: GraphPost | null = null;
+    const tokensProbados = new Set<string>();
+    for (const token of tokens) {
+      tokensProbados.add(token);
+      const post = await leerPost(token);
+      if (!post) continue;
+      if (videoFromPost(post)) {
+        return { post: toResult(post, ownerPage?.name ?? connectedPage.name) };
+      }
+      sinVideo = sinVideo ?? post;
+    }
+    if (sinVideo) {
+      const duena = sinVideo.from?.id ? pages.find((p) => p.id === sinVideo.from!.id) : undefined;
+      if (duena && !tokensProbados.has(duena.access_token)) {
+        const post = await leerPost(duena.access_token);
+        if (post) return { post: toResult(post, duena.name) };
+      }
+      return { post: toResult(sinVideo, ownerPage?.name ?? connectedPage.name) };
     }
   }
 
