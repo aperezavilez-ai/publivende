@@ -358,7 +358,7 @@ async function fetchFromGraphApi(
   if (postId) {
     try {
       const meRes = await fetch(
-        "https://graph.facebook.com/v21.0/me/posts?fields=" + POST_FIELDS + "&limit=25&access_token=" + userToken,
+        "https://graph.facebook.com/v21.0/me/posts?fields=id,permalink_url,message,created_time&limit=25&access_token=" + userToken,
       );
       const meJson = (await meRes.json()) as { data?: GraphPost[]; error?: { message?: string } };
       if (meJson.error) {
@@ -407,11 +407,52 @@ async function fetchFromGraphApi(
     if (p && !candidatas.some((c) => c.id === p.id)) candidatas.push(p);
   }
   const hint = hintCaption?.slice(0, 40).toLowerCase();
-  for (const listPage of candidatas) {
-    const postsRes = await fetch(
-      `https://graph.facebook.com/v21.0/${listPage.id}/published_posts?fields=${POST_FIELDS}&limit=25&access_token=${encodeURIComponent(listPage.access_token)}`,
+  // [LECTURA EN DOS PASOS — 2026-11-30] La huella en vivo probo dos
+  // cosas: (1) pedir la LISTA con POST_FIELDS completo la tumba
+  // Meta con (#12) "deprecate_post_aggregated_fields_for_attachement"
+  // (los attachments agregados estan deprecados en las listas desde
+  // v3.3) — por eso ni la pagina oficial dejaba leer su lista; y
+  // (2) los canales que no son la pagina oficial guardan un token
+  // que NO es el de su pagina ("must be granted before impersonating
+  // a user's page"). Correccion: la lista se pide con campos LIGEROS
+  // (sin attachments); al encontrar el post, el nodo completo se lee
+  // con el token de SU pagina; si ese token es rechazado por
+  // suplantacion, se DERIVA el token real de la pagina desde la
+  // sesion del usuario (GET /{page-id}?fields=access_token, la via
+  // clasica de Graph) y se reintenta; y si la lectura completa cae
+  // por el campo deprecado, se reintenta sin attachments (en un
+  // nodo VIDEO el archivo vive en el campo superior source).
+  const LIST_FIELDS = "id,permalink_url,message,created_time";
+  const NODE_FIELDS_SIN_ATTACH =
+    "from{id,name},message,description,source,full_picture,permalink_url,created_time";
+  const leerLista = async (pageId: string, token: string) => {
+    const r = await fetch(
+      `https://graph.facebook.com/v21.0/${pageId}/published_posts?fields=${LIST_FIELDS}&limit=25&access_token=${encodeURIComponent(token)}`,
     );
-    const postsJson = (await postsRes.json()) as { data?: GraphPost[]; error?: { message?: string } };
+    return (await r.json()) as { data?: GraphPost[]; error?: { message?: string } };
+  };
+  const leerNodo = async (nodeId: string, fields: string, token: string) => {
+    const r = await fetch(
+      `https://graph.facebook.com/v21.0/${nodeId}?fields=${fields}&access_token=${encodeURIComponent(token)}`,
+    );
+    return (await r.json()) as GraphPost & { error?: { message?: string } };
+  };
+  for (const listPage of candidatas) {
+    let tokenPagina = listPage.access_token;
+    let postsJson = await leerLista(listPage.id, tokenPagina);
+    if (postsJson.error && /impersonat|permission/i.test(postsJson.error.message ?? "") && userToken) {
+      const derRes = await fetch(
+        `https://graph.facebook.com/v21.0/${listPage.id}?fields=access_token&access_token=${encodeURIComponent(userToken)}`,
+      );
+      const derJson = (await derRes.json()) as { access_token?: string; error?: { message?: string } };
+      if (derJson.access_token) {
+        huella.push(`en ${listPage.name}: su token guardado no servia; derivado de tu sesion: OK`);
+        tokenPagina = derJson.access_token;
+        postsJson = await leerLista(listPage.id, tokenPagina);
+      } else {
+        huella.push(`en ${listPage.name}: no se pudo derivar su token (${derJson.error?.message ?? "sin mensaje"})`);
+      }
+    }
     if (postsJson.error) {
       huella.push(`en ${listPage.name}: Graph rechazo su lista de posts (${postsJson.error.message ?? "sin mensaje"})`);
       continue;
@@ -422,8 +463,26 @@ async function fetchFromGraphApi(
       posts.find((p) => postId && p.id?.includes(postId)) ??
       posts.find((p) => hint && p.message?.toLowerCase().includes(hint));
     if (match) {
-      huella.push(`encontrado entre los recientes de ${listPage.name} — archivo de video ${videoFromPost(match) ? "SI llego" : "NO llego"}`);
-      return { post: toResult(match, listPage.name), huella: huella.join(" · ") };
+      let completo: GraphPost = match;
+      if (match.id) {
+        const nodo = await leerNodo(match.id, POST_FIELDS, tokenPagina);
+        if (!nodo.error && nodo.id) {
+          completo = nodo;
+          huella.push(`leido completo con el token de ${listPage.name}`);
+        } else if (nodo.error && /deprecat|#12/i.test(nodo.error.message ?? "")) {
+          const nodo2 = await leerNodo(match.id, NODE_FIELDS_SIN_ATTACH, tokenPagina);
+          if (!nodo2.error && nodo2.id) {
+            completo = nodo2;
+            huella.push(`leido sin attachments con el token de ${listPage.name} (el campo deprecado tumbo la lectura completa)`);
+          } else {
+            huella.push(`en ${listPage.name}: la lectura completa fallo (${nodo2.error?.message ?? nodo.error?.message ?? "sin mensaje"}); se usa lo de la lista`);
+          }
+        } else {
+          huella.push(`en ${listPage.name}: la lectura completa fallo (${nodo.error?.message ?? "sin mensaje"}); se usa lo de la lista`);
+        }
+      }
+      huella.push(`encontrado entre los recientes de ${listPage.name} — archivo de video ${videoFromPost(completo) ? "SI llego" : "NO llego"}`);
+      return { post: toResult(completo, listPage.name), huella: huella.join(" · ") };
     }
     huella.push(`en ${listPage.name}: no aparecio entre sus ${posts.length} recientes`);
   }
