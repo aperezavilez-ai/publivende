@@ -398,7 +398,7 @@ function CabinaDifusion() {
     !!fuenteActual &&
     draft.semanas.some((w) => !!w.fuente?.url && w.fuente.url === fuenteActual.url);
   const tarjetaPlan = draft.propuesta ? (
-    <div>
+    <div className="min-w-0">
           <p className="text-sm font-semibold">
             Plan de acción — esperando tu aprobación (nada se ha{" "}
             {draft.propuesta.publicarAhora ? "publicado" : "programado"})
@@ -414,7 +414,7 @@ function CabinaDifusion() {
           </p>
           <div className="mt-3 space-y-2">
             {draft.propuesta.semanaPlan.slots.map((s, i) => (
-              <div key={i} className="rounded-md bg-muted/50 p-3 text-xs">
+              <div key={i} className="min-w-0 rounded-md bg-muted/50 p-3 text-xs">
                 <p className="font-medium">
                   {new Date(s.fecha).toLocaleString("es-MX", {
                     weekday: "long",
@@ -425,7 +425,7 @@ function CabinaDifusion() {
                   })}{" "}
                   — sale en: {s.redes.join(", ")}
                 </p>
-                <p className="mt-1 whitespace-pre-wrap">{s.copy}</p>
+                <p className="mt-1 whitespace-pre-wrap [overflow-wrap:anywhere]">{s.copy}</p>
               </div>
             ))}
           </div>
@@ -686,9 +686,9 @@ function CabinaDifusion() {
               linkDescription={fuenteActual.linkDescription}
               linkUrl={fuenteActual.url}
             />
-            <div className="flex flex-col justify-center gap-3">
+            <div className="flex min-w-0 flex-col justify-center gap-3">
               {propuestaEsDeEstaFuente ? (
-                <div className="rounded-lg border-2 border-primary/60 p-3">{tarjetaPlan}</div>
+                <div className="min-w-0 rounded-lg border-2 border-primary/60 p-3">{tarjetaPlan}</div>
               ) : planAutorizado ? (
                 <>
                   <p className="text-sm text-muted-foreground">
