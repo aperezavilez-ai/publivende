@@ -186,7 +186,7 @@ async function fetchFromGraphApi(
   // nunca mas corregir a ciegas por que un video no llego.
   const huella: string[] = [];
   if (pagesJson.error) {
-    return { diag: `Meta rechazó tu conexión de Facebook: ${pagesJson.error.message ?? "token inválido"}. Reconecta Facebook en Configuración → Redes.`, huella: "la lista de paginas fue rechazada" };
+    return { diag: `Meta rechazó tu conexión de Facebook: ${pagesJson.error.message ?? "token inválido"}. Reconecta Facebook en Configuración → Redes.`, huella: `la lista de paginas fue rechazada por Meta: ${pagesJson.error.message ?? "sin mensaje"}` };
   }
   const pages = pagesJson.data ?? [];
   if (!pages.length) return { diag: "Tu conexión de Facebook no devolvió ninguna página.", huella: "sin paginas administradas" };
