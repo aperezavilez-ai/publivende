@@ -173,3 +173,13 @@
     background-color: #7c3aed;
   }
 }
+
+/* [ESPERA HONESTA — 2026-11-30] Barra indeterminada: se mueve
+   mientras el servidor trabaja; no finge porcentajes. */
+@keyframes publivende-indeterminada {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(280%); }
+}
+.barra-indeterminada {
+  animation: publivende-indeterminada 1.4s ease-in-out infinite;
+}

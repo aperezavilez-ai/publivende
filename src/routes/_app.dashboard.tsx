@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   Bot, User, Send, Sparkles, CalendarClock, X, Home, Briefcase, Rocket, Wallet, Paperclip,
-  Facebook, Instagram, Music2, Youtube, AlertTriangle,
+  Facebook, Instagram, Music2, Youtube, AlertTriangle, Loader2, Check,
 } from "lucide-react";
 import { getSessionToken } from "@/lib/production/session";
 import { Card } from "@/components/ui/card";
@@ -174,7 +174,29 @@ function CabinaDifusion() {
   const [enviando, setEnviando] = useState(false);
   const [programando, setProgramando] = useState(false);
   const [publicando, setPublicando] = useState(false);
-  const [progreso, setProgreso] = useState<{ pct: number; texto: string } | null>(null);
+  // [ESPERA HONESTA — 2026-11-30] Nada de porcentajes fingidos:
+  // el avance es un indicador vivo (giro + segundos reales) y el
+  // estado «listo» cuando el servidor confirma. La barra vieja
+  // subia sola hasta 92 y ahi se quedaba minutos esperando la
+  // respuesta: Luis la juzgo en vivo y pidio la verdad.
+  const [progreso, setProgreso] = useState<{ texto: string; listo?: boolean } | null>(null);
+  const [esperaSeg, setEsperaSeg] = useState(0);
+  useEffect(() => {
+    if (!enviando && !publicando) {
+      setEsperaSeg(0);
+      return;
+    }
+    const iv = setInterval(() => setEsperaSeg((s) => s + 1), 1000);
+    return () => clearInterval(iv);
+  }, [enviando, publicando]);
+  const faseEspera =
+    esperaSeg < 5
+      ? "Analizando tu link y leyendo el contenido…"
+      : esperaSeg < 12
+        ? "Entendiendo el negocio y el tema del contenido…"
+        : esperaSeg < 25
+          ? "Escribiendo los textos y eligiendo días y horas…"
+          : "Ya casi: armando tu plan de acción…";
   const [fuenteActual, setFuenteActual] = useState<SourceMetadata | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
   const tzOffsetMin = new Date().getTimezoneOffset();
@@ -235,17 +257,7 @@ function CabinaDifusion() {
     const token = getSessionToken();
     if (!token) return;
     setPublicando(true);
-    setProgreso({ pct: 2, texto: "Preparando tu publicación…" });
-    const iv = setInterval(() => {
-      setProgreso((p) => {
-        if (!p || p.pct >= 100) return p;
-        const next = Math.min(92, p.pct + Math.max(1, (92 - p.pct) * 0.08));
-        return {
-          pct: next,
-          texto: next < 40 ? "Preparando el medio…" : "Publicando en las cuentas oficiales…",
-        };
-      });
-    }, 250);
+    setProgreso({ texto: "Publicando en las cuentas oficiales…" });
     try {
       const res = await publishNowFn({ data: { token, fuente, tzOffsetMin, casa, copyAprobado } });
       if (!res.ok) {
@@ -253,7 +265,7 @@ function CabinaDifusion() {
         setMensajes((m) => [...m, { rol: "ia", texto: `No salió: ${res.error}` }]);
         return;
       }
-      setProgreso({ pct: 100, texto: "Publicación completada" });
+      setProgreso({ texto: "Publicación completada", listo: true });
       setTimeout(() => setProgreso(null), 1800);
       setPanel((p) => (p ? { ...p, programados: res.programados } : p));
       const sup = res.superficies ?? [];
@@ -270,7 +282,6 @@ function CabinaDifusion() {
       toast.success("Publicado en las cuentas oficiales");
       loadPanel();
     } finally {
-      clearInterval(iv);
       setPublicando(false);
     }
   }
@@ -638,8 +649,12 @@ function CabinaDifusion() {
               <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary">
                 <Bot className="h-4 w-4" />
               </div>
-              <div className="rounded-2xl bg-muted/60 px-3.5 py-2.5 text-sm text-muted-foreground">
-                {publicando ? "Publicando en las cuentas oficiales…" : "Estoy armando eso…"}
+              <div className="flex items-center gap-2 rounded-2xl bg-muted/60 px-3.5 py-2.5 text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                <span>
+                  {publicando ? "Publicando en las cuentas oficiales…" : "Estoy armando eso…"}
+                  {esperaSeg > 0 ? ` (${esperaSeg}s)` : ""}
+                </span>
               </div>
             </div>
           )}
@@ -746,6 +761,18 @@ function CabinaDifusion() {
                     </div>
                   </div>
                 </>
+              ) : enviando ? (
+                <div className="flex flex-col items-start gap-2 text-sm">
+                  <span className="flex items-center gap-2 font-medium">
+                    <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                    La IA está trabajando… {esperaSeg > 0 ? `${esperaSeg}s` : ""}
+                  </span>
+                  <p className="text-muted-foreground">{faseEspera}</p>
+                  <p className="text-xs text-muted-foreground">
+                    En cuanto el plan esté listo aparece aquí mismo, a la derecha — sin bajar ni
+                    subir.
+                  </p>
+                </div>
               ) : (
                 <p className="text-sm text-muted-foreground">
                   La IA ya lo analizó. Su plan de acción aparecerá aquí mismo, a la derecha de la
@@ -759,8 +786,11 @@ function CabinaDifusion() {
                     {REDES_OFICIALES.filter(({ red }) => {
                       const conectada = panel.channels.some((c) => c.red === red);
                       if (!conectada) return false;
-                      if (fuenteActual.mediaType === "video") return true;
-                      if (fuenteActual.mediaType === "imagen") return red === "facebook" || red === "instagram";
+                      // [ESPERA HONESTA] Con el motor, imagen y video
+                      // salen en las cuatro: TikTok y YouTube reciben
+                      // el video que el motor genera del medio.
+                      if (fuenteActual.mediaType === "video" || fuenteActual.mediaType === "imagen")
+                        return true;
                       return red === "facebook";
                     })
                       .map(({ label }) => label)
@@ -779,19 +809,35 @@ function CabinaDifusion() {
         </Card>
       )}
 
-      {/* Avance de publicacion: la barra que pidio Luis, 0 a 100% */}
+      {/* [ESPERA HONESTA] Avance de publicacion SIN porcentajes
+          fingidos: barra en movimiento + segundos reales mientras
+          el servidor trabaja, y barra completa solo al confirmar. */}
       {progreso && (
         <Card className="mt-4 p-4">
           <div className="mb-2 flex items-center justify-between text-xs">
-            <span>{progreso.texto}</span>
-            <span className="font-semibold">{Math.round(progreso.pct)}%</span>
+            <span className="flex items-center gap-2">
+              {progreso.listo ? (
+                <Check className="h-3.5 w-3.5 text-primary" />
+              ) : (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+              )}
+              {progreso.texto}
+            </span>
+            {!progreso.listo && <span className="font-semibold">{esperaSeg}s</span>}
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full bg-primary transition-all duration-300"
-              style={{ width: `${progreso.pct}%` }}
-            />
+            {progreso.listo ? (
+              <div className="h-full w-full rounded-full bg-primary" />
+            ) : (
+              <div className="barra-indeterminada h-full w-2/5 rounded-full bg-primary" />
+            )}
           </div>
+          {!progreso.listo && (
+            <p className="mt-2 text-xs text-muted-foreground">
+              El resultado llega red por red en cuanto cada una confirma; TikTok y YouTube tardan
+              más, por la conversión del video y su confirmación.
+            </p>
+          )}
         </Card>
       )}
 
