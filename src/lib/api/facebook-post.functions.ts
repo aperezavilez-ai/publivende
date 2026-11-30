@@ -6,6 +6,7 @@ import { verifySessionToken } from "@/server/auth/crypto";
 import { getOAuthAccount } from "@/server/auth/users";
 import { getFreshOAuthAccount } from "@/server/auth/token-refresh";
 import { ensurePublicMediaUrl } from "@/server/publish/host-media";
+import { listHubChannels } from "@/server/red/channels";
 
 const BOT_AGENTS = [
   "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
@@ -185,11 +186,38 @@ async function fetchFromGraphApi(
   // escalon de la lectura queda escrito y llega a la pantalla, para
   // nunca mas corregir a ciegas por que un video no llego.
   const huella: string[] = [];
+  let pages: GraphPage[] = [];
   if (pagesJson.error) {
-    return { diag: `Meta rechazó tu conexión de Facebook: ${pagesJson.error.message ?? "token inválido"}. Reconecta Facebook en Configuración → Redes.`, huella: `la lista de paginas fue rechazada por Meta: ${pagesJson.error.message ?? "sin mensaje"}` };
+    // [PAGINAS DEL HUB — 2026-11-30] Con el token que deja la
+    // conexion por Inicio de sesion para empresas, /me/accounts
+    // truena con "(#100) Tried accessing nonexisting field
+    // (accounts)" (probado en vivo): ese token no es un token de
+    // usuario comun y la lista de paginas NO existe para el. La
+    // importacion moria en este paso cero y caia al raspado
+    // publico (solo la portada). Ya no muere: la lista sale de los
+    // canales oficiales del hub, que guardan cada pagina con SU
+    // token de pagina descifrado — la misma lista con la que el
+    // publicador trabaja y la sonda de salud marca viva.
+    huella.push(
+      "la lista de paginas con tu token fue rechazada por Meta: " + (pagesJson.error.message ?? "sin mensaje") + " — usando las paginas de los canales oficiales",
+    );
+  } else {
+    pages = pagesJson.data ?? [];
   }
-  const pages = pagesJson.data ?? [];
-  if (!pages.length) return { diag: "Tu conexión de Facebook no devolvió ninguna página.", huella: "sin paginas administradas" };
+  if (!pages.length) {
+    try {
+      const canales = await listHubChannels();
+      pages = canales
+        .filter((c) => c.red === "facebook" && c.accessToken)
+        .map((c) => ({ id: c.externalAccountId, name: c.nombre, access_token: c.accessToken }));
+      if (pages.length) {
+        huella.push("paginas desde los canales oficiales: " + pages.map((p) => p.name).join(", "));
+      }
+    } catch {
+      huella.push("los canales oficiales no respondieron");
+    }
+  }
+  if (!pages.length) return { diag: "Tu conexión de Facebook no devolvió ninguna página.", huella: huella.join(" · ") };
   huella.push(`paginas que administras: ${pages.map((p) => p.name).join(", ")}`);
 
   const slug = extractFacebookPageName(finalUrl);
