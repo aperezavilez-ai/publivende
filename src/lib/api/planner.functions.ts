@@ -351,6 +351,7 @@ export const publishNowFn = createServerFn({ method: "POST" })
           ok: s.ok,
           error: s.error ?? null,
           channel_name: s.channel_name ?? null,
+          aviso: s.aviso ?? null,
         })),
         programados,
       };

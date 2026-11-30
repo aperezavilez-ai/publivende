@@ -182,6 +182,11 @@ export interface PublishSurfaceResult {
   external_id?: string;
   ok: boolean;
   error?: string;
+  /** [CAIDA DECLARADA — 2026-11-30] La superficie publico, pero
+   * degradada frente a lo intentado (p. ej. Facebook rechazo la
+   * tarjeta del link y salio como foto): el veredicto lo declara,
+   * jamas lo esconde como un exito limpio. */
+  aviso?: string;
 }
 
 export interface PostMetric {

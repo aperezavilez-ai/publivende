@@ -132,9 +132,14 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
         });
 
         for (const s of hubResults) {
+          // [CAIDA DECLARADA — 2026-11-30] El nombre que trae la red
+          // (p. ej. «privado» de TikTok) ya no se pisa: se combina
+          // con el del canal, porque pisarlo escondia declaraciones.
           const surfaceResult: PublishSurfaceResult = {
             ...s,
-            channel_name: `Red PubliVende (${hub.nombre})`,
+            channel_name: s.channel_name
+              ? `${s.channel_name} · Red PubliVende (${hub.nombre})`
+              : `Red PubliVende (${hub.nombre})`,
           };
           surfaces.push(surfaceResult);
           await recordDistribution(
@@ -147,6 +152,20 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
             s.ok ? "published" : "failed",
             s.error,
           );
+          // La degradacion declarada tambien queda en el registro:
+          // la superficie intentada y rechazada, con su causa.
+          if (s.aviso) {
+            await recordDistribution(
+              input.userId,
+              input.postId,
+              `hub:${red}:feed_link`,
+              `Red PubliVende (${hub.nombre})`,
+              hub.id,
+              undefined,
+              "failed",
+              s.aviso,
+            );
+          }
           if (s.ok) redPublished = true;
         }
       }
@@ -174,7 +193,12 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
             appUrl,
           });
           for (const s of offResults) {
-            surfaces.push({ ...s, channel_name: `Red PubliVende (${acc.nombreCuenta})` });
+            surfaces.push({
+              ...s,
+              channel_name: s.channel_name
+                ? `${s.channel_name} · Red PubliVende (${acc.nombreCuenta})`
+                : `Red PubliVende (${acc.nombreCuenta})`,
+            });
             await recordDistribution(
               input.userId,
               input.postId,
@@ -185,6 +209,18 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
               s.ok ? "published" : "failed",
               s.error,
             );
+            if (s.aviso) {
+              await recordDistribution(
+                input.userId,
+                input.postId,
+                `hub:${red}:feed_link`,
+                `Red PubliVende (${acc.nombreCuenta})`,
+                undefined,
+                undefined,
+                "failed",
+                s.aviso,
+              );
+            }
             if (s.ok) redPublished = true;
           }
         }

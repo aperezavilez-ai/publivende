@@ -272,6 +272,7 @@ function CabinaDifusion() {
       const okRedes = sup.filter((s) => s.ok).map((s) => s.red);
       const malRedes = sup.filter((s) => !s.ok);
       const notasPrivado = sup.filter((s) => s.ok && s.channel_name?.includes("privado"));
+      const notasAviso = sup.filter((s) => s.ok && s.aviso);
       const textoRes = sup.length
         ? `Resultado real, red por red: salió en ${okRedes.join(", ") || "ninguna"}.` +
           (malRedes.length
@@ -283,6 +284,7 @@ function CabinaDifusion() {
           (notasPrivado.length
             ? ` Ojo: ${notasPrivado.map((s) => s.red).join(", ")} salió como PRIVADO porque la app sigue en Sandbox; será público cuando TikTok apruebe Producción.`
             : "") +
+          (notasAviso.length ? ` Ojo: ${notasAviso.map((s) => s.aviso).join(" ")}` : "") +
           " Quedó registrado abajo, en tu mes."
         : `¡Listo! Ya salió en vivo en ${res.redes.join(", ")} por las cuentas oficiales de PubliVende. Quedó registrado abajo, en tu mes.`;
       setMensajes((m) => [...m, { rol: "ia", texto: textoRes }]);

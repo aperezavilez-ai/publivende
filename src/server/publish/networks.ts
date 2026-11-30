@@ -166,6 +166,12 @@ async function publishFacebookFeed(input: PublishToNetworkInput): Promise<Publis
   // publicacion en su pagina, igual que compartir un link por WhatsApp.
   // Si Meta lo rechaza y hay portada, se cae a la foto con el link en el
   // texto (la rama de abajo).
+  // [CAIDA DECLARADA — 2026-11-30] Esa caida ya NO es silenciosa: el
+  // rechazo de Meta se guarda en errorLink y, si la foto sale, el
+  // resultado lleva aviso con la causa; el veredicto lo declara y el
+  // registro guarda la fila feed_link rechazada. Antes el error se
+  // botaba y la foto se reportaba como exito limpio.
+  let errorLink: string | null = null;
   if (input.linkUrl && input.mediaType !== "video") {
     const res = await fetch(`https://graph.facebook.com/v21.0/${pageId}/feed`, {
       method: "POST",
@@ -176,8 +182,9 @@ async function publishFacebookFeed(input: PublishToNetworkInput): Promise<Publis
     if (res.ok && json.id) {
       return { red: "facebook", surface: "feed_link", channel_name: "Feed de página", external_id: json.id, ok: true };
     }
+    errorLink = json.error?.message ?? `HTTP ${res.status}`;
     if (!input.mediaUrl?.startsWith("http")) {
-      return { red: "facebook", surface: "feed_link", ok: false, error: json.error?.message ?? `HTTP ${res.status}` };
+      return { red: "facebook", surface: "feed_link", ok: false, error: errorLink };
     }
   }
 
@@ -210,9 +217,25 @@ async function publishFacebookFeed(input: PublishToNetworkInput): Promise<Publis
       const msg = json.error?.message?.includes("Invalid parameter")
         ? "Facebook requiere publicar en una Fan Page con permisos de administración, no en un perfil personal."
         : json.error?.message ?? `HTTP ${res.status}`;
-      return { red: "facebook", surface: "feed", ok: false, error: msg };
+      return {
+        red: "facebook",
+        surface: "feed",
+        ok: false,
+        error: errorLink ? `${msg} — y la tarjeta del link también fue rechazada: ${errorLink}` : msg,
+      };
     }
-    return { red: "facebook", surface: "feed", channel_name: "Feed de página", external_id: id, ok: true };
+    return {
+      red: "facebook",
+      surface: "feed",
+      channel_name: "Feed de página",
+      external_id: id,
+      ok: true,
+      ...(errorLink
+        ? {
+            aviso: `Facebook rechazó la tarjeta del link (${errorLink}) y salió como foto con el link en el texto.`,
+          }
+        : {}),
+    };
   }
 
   // Publicación de solo texto en Feed de Facebook
