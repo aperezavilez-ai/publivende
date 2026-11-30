@@ -429,7 +429,6 @@ function Conf() {
               <ul className="list-disc pl-4 text-accent-foreground mt-1">
                 <li><code>pages_show_list</code>, <code>pages_read_engagement</code></li>
                 <li><code>pages_manage_posts</code> (publicar en tu página de Facebook)</li>
-                <li><code>user_posts</code> (leer tus propios posts de perfil al importar un link de tu perfil)</li>
                 <li><code>instagram_basic</code>, <code>instagram_content_publish</code> (Instagram → Casos de uso → Instagram API)</li>
                 <li><code>read_insights</code>, <code>instagram_manage_insights</code> (métricas reales de alcance y vistas)</li>
               </ul>

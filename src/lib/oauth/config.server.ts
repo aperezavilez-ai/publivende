@@ -19,16 +19,19 @@ export function getMetaScopesForRed(red: Red): string[] {
   // Meta requiere pages_show_list, pages_read_engagement, pages_manage_posts
   // y read_insights (metricas de la Pagina) e instagram_basic,
   // instagram_content_publish para conectar ambas redes a la vez.
-  // [POST DE PERFIL — 2026-11-30] user_posts: leer los posts del
-  // PERFIL personal del usuario cuando pega el link de un post de
-  // su perfil (sin este permiso Graph niega /me/posts y ese link
-  // volvia vacio). Al sumarlo, el usuario reconecta una vez.
+  // [PERFIL — LIMITE DE META, 2026-11-30] user_posts NO se pide:
+  // probado en vivo en la consola de Meta — esta app (tipo negocio,
+  // con Inicio de sesion para empresas) no puede agregar el caso de
+  // uso que habilita user_posts (Meta solo ofrece 4 casos mas y dice
+  // que haria falta otra app), asi que pedirlo rompe TODA conexion
+  // de Facebook con "Invalid Scopes: user_posts". Los posts de
+  // PERFIL personal quedan fuera del alcance de la API para esta
+  // app; el importador lo declara con honestidad (ver facebook-post).
   const base = [
     "pages_show_list",
     "pages_read_engagement",
     "pages_manage_posts",
     "read_insights",
-    "user_posts",
   ];
   if (red === "instagram" || red === "facebook") {
     return [...base, "instagram_basic", "instagram_content_publish"];

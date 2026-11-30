@@ -337,7 +337,7 @@ async function fetchFromGraphApi(
         huella.push(`tus posts de perfil: Graph rechazo la lectura (${meJson.error.message ?? "sin mensaje"})`);
         if (/user_posts|permission/i.test(meJson.error.message ?? "")) {
           return {
-            diag: "Este link es un post de tu PERFIL personal y tu conexion de Facebook aun no tiene el permiso para leer tus propios posts (user_posts). Reconecta Facebook en Conectar redes, acepta el permiso nuevo y pega el link otra vez.",
+            diag: "Este link es un post de un PERFIL personal de Facebook. Meta no permite que las apps lean posts de perfiles personales (el permiso user_posts no esta disponible para este tipo de app; probado en la consola de Meta el 2026-11-30). Lo que si puedo difundir igual: pega el TEXTO del post en la Cabina o sube su foto, y sale a todas las redes. Los links de PAGINAS si se leen completos.",
             huella: huella.join(" · "),
           };
         }
