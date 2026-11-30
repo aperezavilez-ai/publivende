@@ -1,0 +1,640 @@
+import { useEffect, useRef, useState } from "react";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { toast } from "sonner";
+import {
+  Bot, User, Send, Sparkles, CalendarClock, X, Home, Briefcase, Rocket, Wallet,
+  Facebook, Instagram, Music2, Youtube,
+} from "lucide-react";
+import { getSessionToken } from "@/lib/production/session";
+import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
+import {
+  cancelPlannedPostFn,
+  getPlanPanelFn,
+  planChatFn,
+  programPlanFn,
+  publishNowFn,
+} from "@/lib/api/planner.functions";
+import { fetchMetadataFromLink, type SourceMetadata } from "@/services/import/fetchMetadata";
+import { ImportedPostPreview } from "@/components/ImportedPostPreview";
+import { NICHO_CATALOG } from "@/services/import/inferNiche";
+import type { PlanDraft, PlanFuente, PlanWeek } from "@/server/planner/engine";
+
+export const Route = createFileRoute("/_app/dashboard")({
+  validateSearch: (s: Record<string, unknown>): { link?: string } => ({
+    link: typeof s.link === "string" ? s.link : undefined,
+  }),
+  component: CabinaDifusion,
+});
+
+/**
+ * [CABINA IA — 2026-11-29] La Cabina ES la IA (corrección de Luis: no
+ * pasos manuales con un recuadro de IA pegado abajo, ni funciones
+ * duplicadas). El ABC: el usuario entra y habla con la IA; la IA le
+ * PIDE la información que ocupa (el link, la semana), RELLENA todo
+ * (análisis, nicho, textos, redes, días y horas) y al final le muestra
+ * cómo queda programado su mes — o qué puede publicar ya — según las
+ * compartidas de su plan, informándole siempre de qué le alcanza o
+ * invitándolo a recargar / cambiar de plan. Publicar al momento también
+ * vive en el chat («publícalo ya»). El motor es el del planificador
+ * (planner/engine): cuota en boost_requests, aprendizaje de horarios,
+ * modo casa para el admin.
+ */
+
+type Panel = Extract<Awaited<ReturnType<typeof getPlanPanelFn>>, { ok: true }>;
+type Programado = Panel["programados"][number];
+interface Mensaje {
+  rol: "ia" | "user";
+  texto: string;
+}
+
+const DRAFT_KEY = (casa: boolean) => `plan-ia-draft-v1:${casa ? "casa" : "mio"}`;
+
+function emptyDraftClient(): PlanDraft {
+  return {
+    semanas: [1, 2, 3, 4].map((semana) => ({
+      semana,
+      fuente: null,
+      nicho: "general",
+      nivel: "nacional",
+      alcanceMin: 0,
+      alcanceMax: 0,
+      comunidades: 0,
+      slots: [],
+    })) as PlanWeek[],
+  };
+}
+
+function fmtAlcance(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(".", ",")} M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(".", ",")} mil`;
+  return `${n}`;
+}
+
+function fmtFecha(iso: string): string {
+  const d = new Date(iso);
+  return (
+    d.toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" }) +
+    " · " +
+    d.toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit" })
+  );
+}
+
+function nichoLabel(id: string): string {
+  return NICHO_CATALOG.find((n) => n.id === id)?.nombre ?? id;
+}
+
+function fuenteResumen(fuente: PlanFuente): string {
+  if (fuente.tipo === "link") return fuente.titulo || fuente.texto?.slice(0, 90) || fuente.url || "Link";
+  if (fuente.tipo === "tema") return `Tema: ${fuente.tema ?? ""}`;
+  return "Propuesta libre de la IA";
+}
+
+const REDES_OFICIALES = [
+  { red: "facebook", label: "Facebook", Icon: Facebook },
+  { red: "instagram", label: "Instagram", Icon: Instagram },
+  { red: "tiktok", label: "TikTok", Icon: Music2 },
+  { red: "youtube", label: "YouTube (Google)", Icon: Youtube },
+] as const;
+
+function fuenteDesdeMeta(meta: SourceMetadata): PlanFuente {
+  return {
+    tipo: "link",
+    url: meta.url,
+    titulo: meta.title,
+    texto: meta.originalCaption || meta.linkDescription || "",
+    imagen: meta.mediaType !== "video" && meta.mediaUrl ? meta.mediaUrl : undefined,
+    video: meta.mediaType === "video" ? meta.mediaUrl : undefined,
+    mediaTipo: meta.mediaType === "video" ? "video" : meta.mediaUrl ? "imagen" : "texto",
+  };
+}
+
+function CabinaDifusion() {
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [casa, setCasa] = useState(false);
+  const [draft, setDraft] = useState<PlanDraft>(emptyDraftClient);
+  const [mensajes, setMensajes] = useState<Mensaje[]>([]);
+  const [input, setInput] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  const [programando, setProgramando] = useState(false);
+  const [publicando, setPublicando] = useState(false);
+  const [fuenteActual, setFuenteActual] = useState<SourceMetadata | null>(null);
+  const chatEndRef = useRef<HTMLDivElement>(null);
+  const tzOffsetMin = new Date().getTimezoneOffset();
+
+  const restantes =
+    panel && panel.quota.limite !== null
+      ? Math.max(0, panel.quota.limite - panel.quota.usados)
+      : null;
+
+  async function loadPanel() {
+    const token = getSessionToken();
+    if (!token) return;
+    const res = await getPlanPanelFn({ data: { token, tzOffsetMin } });
+    if (!res.ok) return;
+    setPanel(res);
+    setMensajes((m) => {
+      if (m.length > 0) return m;
+      const r =
+        res.quota.limite === null
+          ? null
+          : Math.max(0, res.quota.limite - res.quota.usados);
+      return [
+        {
+          rol: "ia",
+          texto:
+            `Hola, soy tu cerebro de marketing en PubliVende: analizo tu nicho y tu mercado, armo tu estrategia de viralización y publico por ti. Pégame el link de tu publicación y dime cómo lo quieres: ` +
+            `«publícalo ya», «este link la semana 1», o armamos el mes completo semana por semana — yo relleno todo: textos, redes, días y horas.` +
+            (res.aprendizaje.resumen ? ` ${res.aprendizaje.resumen}` : "") +
+            (r !== null
+              ? ` Con tu plan ${res.plan} tienes ${r} compartida(s) disponible(s); te voy avisando de qué te alcanza.`
+              : ` Tu plan ${res.plan} no tiene límite de compartidas.`),
+        },
+      ];
+    });
+  }
+
+  useEffect(() => {
+    loadPanel();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY(casa));
+      setDraft(raw ? (JSON.parse(raw) as PlanDraft) : emptyDraftClient());
+    } catch {
+      setDraft(emptyDraftClient());
+    }
+  }, [casa]);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [mensajes, enviando, publicando]);
+
+  function persistDraft(next: PlanDraft) {
+    setDraft(next);
+    try {
+      localStorage.setItem(DRAFT_KEY(casa), JSON.stringify(next));
+    } catch {
+      /* el borrador vive en memoria si el navegador no deja guardar */
+    }
+  }
+
+  async function ejecutarPublicacion(fuente: PlanFuente) {
+    const token = getSessionToken();
+    if (!token) return;
+    setPublicando(true);
+    try {
+      const res = await publishNowFn({ data: { token, fuente, tzOffsetMin, casa } });
+      if (!res.ok) {
+        setMensajes((m) => [...m, { rol: "ia", texto: `No salió: ${res.error}` }]);
+        return;
+      }
+      setPanel((p) => (p ? { ...p, programados: res.programados } : p));
+      setMensajes((m) => [
+        ...m,
+        {
+          rol: "ia",
+          texto: `¡Listo! Ya salió en vivo en ${res.redes.join(", ")} por las cuentas oficiales de PubliVende. Quedó registrado abajo, en tu mes. ¿Seguimos con otra publicación?`,
+        },
+      ]);
+      toast.success("Publicado en las cuentas oficiales");
+      loadPanel();
+    } finally {
+      setPublicando(false);
+    }
+  }
+
+  async function hablarConIa(texto: string, fuenteImportada: PlanFuente | null) {
+    const token = getSessionToken();
+    if (!token || enviando) return;
+    setMensajes((m) => [...m, { rol: "user", texto }]);
+    setEnviando(true);
+    try {
+      const res = await planChatFn({
+        data: { token, mensaje: texto, draft, fuenteImportada, tzOffsetMin, casa },
+      });
+      if (!res.ok) {
+        toast.error(res.error);
+        setMensajes((m) => [...m, { rol: "ia", texto: `Algo falló: ${res.error}` }]);
+        return;
+      }
+      persistDraft(res.draft as PlanDraft);
+      setMensajes((m) => [...m, { rol: "ia", texto: res.respuesta }]);
+      if (res.publicarAhora) {
+        await ejecutarPublicacion(res.publicarAhora as PlanFuente);
+      }
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  async function enviar() {
+    const texto = input.trim();
+    if (!texto || enviando) return;
+    setInput("");
+    let fuenteImportada: PlanFuente | null = null;
+    const urlMatch = texto.match(/https?:\/\/[^\s)]+/i);
+    if (urlMatch) {
+      try {
+        const meta = await fetchMetadataFromLink(urlMatch[0]);
+        setFuenteActual(meta);
+        fuenteImportada = fuenteDesdeMeta(meta);
+      } catch {
+        fuenteImportada = { tipo: "link", url: urlMatch[0], mediaTipo: "texto" };
+      }
+    }
+    await hablarConIa(texto, fuenteImportada);
+  }
+
+  async function asignarSemana(semana: number) {
+    if (!fuenteActual || enviando) return;
+    await hablarConIa(`este link lo quiero la semana ${semana}`, fuenteDesdeMeta(fuenteActual));
+  }
+
+  async function publicarActualYa() {
+    if (!fuenteActual || publicando) return;
+    setMensajes((m) => [...m, { rol: "user", texto: "Publícalo ya" }]);
+    await ejecutarPublicacion(fuenteDesdeMeta(fuenteActual));
+  }
+
+  const totalSlots = draft.semanas.reduce((acc, w) => acc + w.slots.length, 0);
+
+  async function programar() {
+    const token = getSessionToken();
+    if (!token || totalSlots === 0) return;
+    setProgramando(true);
+    try {
+      const res = await programPlanFn({ data: { token, draft, casa } });
+      if (!res.ok) {
+        toast.error(res.error);
+        return;
+      }
+      if (res.programados > 0) {
+        toast.success(`${res.programados} post(s) programados: saldrán solos a su hora`);
+      }
+      if (res.sinCuota > 0) {
+        toast.warning(`${res.sinCuota} post(s) no entraron: se acabó la cuota de tu plan`);
+      }
+      for (const f of res.fallos) toast.error(`Semana ${f.semana}: ${f.motivo}`);
+      if (res.sinCuota === 0 && res.fallos.length === 0) {
+        persistDraft(emptyDraftClient());
+        setMensajes((m) => [
+          ...m,
+          {
+            rol: "ia",
+            texto: `Tu mes quedó programado: ${res.programados} post(s) saldrán solos en sus días y horas. Abajo, en «Así va tu mes», ves cómo quedó todo; puedes cancelar lo que quieras desde ahí.`,
+          },
+        ]);
+      }
+      setPanel((p) => (p ? { ...p, programados: res.programadosLista } : p));
+      loadPanel();
+    } finally {
+      setProgramando(false);
+    }
+  }
+
+  async function cancelar(post: Programado) {
+    const token = getSessionToken();
+    if (!token) return;
+    const res = await cancelPlannedPostFn({ data: { token, postId: post.id } });
+    if (!res.ok) {
+      toast.error(res.error);
+      return;
+    }
+    toast.success("Publicación cancelada; la compartida volvió a tu cuota");
+    setPanel((p) => (p ? { ...p, programados: res.programados } : p));
+    loadPanel();
+  }
+
+  const programadosVisibles = (panel?.programados ?? []).filter((p) => p.casa === casa);
+
+  return (
+    <div className="mx-auto w-full max-w-6xl px-4 py-6">
+      {/* Encabezado: saldo siempre visible */}
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-widest text-primary">
+            Plataforma de difusión con IA
+          </p>
+          <h1 className="text-2xl font-extrabold">Cabina de Difusión</h1>
+          <p className="mt-1 max-w-xl text-sm text-muted-foreground">
+            Habla con la IA: ella te pide lo que ocupa, rellena todo y difunde tu link por las
+            cuentas oficiales y comunidades de tu nicho. No necesitas conectar tus cuentas.
+          </p>
+        </div>
+        <Card className="flex items-center gap-3 px-4 py-3">
+          <Wallet className="h-5 w-5 text-primary" />
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Saldo de compartidas
+            </p>
+            <p className="text-sm font-bold">
+              {panel
+                ? restantes === null
+                  ? "Ilimitadas"
+                  : `${restantes} disponible(s) · plan ${panel.plan}`
+                : "…"}
+            </p>
+          </div>
+          <Button asChild size="sm" variant="outline">
+            <Link to="/configuracion">Recargar</Link>
+          </Button>
+        </Card>
+      </div>
+
+      {panel?.esAdmin && (
+        <div className="mb-4 inline-flex rounded-lg border p-1">
+          <Button
+            size="sm"
+            variant={!casa ? "default" : "ghost"}
+            onClick={() => setCasa(false)}
+            className="gap-1.5"
+          >
+            <Briefcase className="h-4 w-4" /> Mis campañas
+          </Button>
+          <Button
+            size="sm"
+            variant={casa ? "default" : "ghost"}
+            onClick={() => setCasa(true)}
+            className="gap-1.5"
+          >
+            <Home className="h-4 w-4" /> Campaña de la casa
+          </Button>
+        </div>
+      )}
+
+
+      {/* Las 4 redes oficiales y su conexión: siempre visibles */}
+      {panel && (
+        <Card className="mb-4 flex flex-wrap items-center gap-2 px-4 py-3">
+          <span className="text-xs font-bold uppercase tracking-wide text-muted-foreground">
+            Se comparte por la Red PubliVende:
+          </span>
+          {REDES_OFICIALES.map(({ red, label, Icon }) => {
+            const canal = panel.channels.find((c) => c.red === red);
+            return (
+              <span
+                key={red}
+                className={cn(
+                  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium",
+                  canal ? "border-emerald-200 bg-emerald-50 text-emerald-900" : "text-muted-foreground",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+                <span className={cn("h-1.5 w-1.5 rounded-full", canal ? "bg-emerald-500" : "bg-zinc-300")} />
+                {canal ? canal.nombre : "sin conectar"}
+              </span>
+            );
+          })}
+        </Card>
+      )}
+
+      {/* LA IA MANDA: el chat es la Cabina */}
+      <Card className="flex min-h-[430px] flex-col p-0">
+        <div className="flex items-center gap-2 border-b px-4 py-3">
+          <Sparkles className="h-5 w-5 text-primary" />
+          <h2 className="font-bold">Tu IA de difusión</h2>
+          <span className="text-xs text-muted-foreground">
+            pégame tu link y dime cómo lo quieres — yo hago el resto
+          </span>
+        </div>
+        <div className="flex-1 space-y-3 overflow-y-auto p-4">
+          {mensajes.map((m, i) => (
+            <div key={i} className={cn("flex gap-2", m.rol === "user" && "flex-row-reverse")}>
+              <div
+                className={cn(
+                  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full",
+                  m.rol === "ia" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground",
+                )}
+              >
+                {m.rol === "ia" ? <Bot className="h-4 w-4" /> : <User className="h-4 w-4" />}
+              </div>
+              <div
+                className={cn(
+                  "max-w-[85%] whitespace-pre-wrap rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed",
+                  m.rol === "ia" ? "bg-muted/60" : "bg-primary text-primary-foreground",
+                )}
+              >
+                {m.texto}
+              </div>
+            </div>
+          ))}
+          {(enviando || publicando) && (
+            <div className="flex gap-2">
+              <div className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/10 text-primary">
+                <Bot className="h-4 w-4" />
+              </div>
+              <div className="rounded-2xl bg-muted/60 px-3.5 py-2.5 text-sm text-muted-foreground">
+                {publicando ? "Publicando en las cuentas oficiales…" : "Estoy armando eso…"}
+              </div>
+            </div>
+          )}
+          <div ref={chatEndRef} />
+        </div>
+        <div className="flex gap-2 border-t p-3">
+          <Input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === "Enter" && enviar()}
+            placeholder="Pega tu link aquí: «este link la semana 1», «publícalo ya», «el mismo la semana 2»…"
+            disabled={enviando || publicando}
+          />
+          <Button onClick={enviar} disabled={enviando || publicando || !input.trim()} className="gap-1.5">
+            <Send className="h-4 w-4" /> Enviar
+          </Button>
+        </div>
+      </Card>
+
+      {/* Lo que la IA tiene en las manos: vista previa del link trabajado */}
+      {fuenteActual && (
+        <Card className="mt-4 p-4">
+          <div className="mb-3 flex items-center gap-2 text-sm font-semibold">
+            <Rocket className="h-4 w-4 text-primary" /> Esto es lo que la IA está difundiendo
+          </div>
+          <div className="grid gap-4 md:grid-cols-2">
+            <ImportedPostPreview
+              platform={fuenteActual.platform}
+              pageName={fuenteActual.pageName}
+              caption={fuenteActual.originalCaption || ""}
+              mediaUrl={fuenteActual.mediaUrl}
+              mediaType={fuenteActual.mediaType}
+              linkTitle={fuenteActual.title}
+              linkDescription={fuenteActual.linkDescription}
+              linkUrl={fuenteActual.url}
+            />
+            <div className="flex flex-col justify-center gap-3">
+              <p className="text-sm text-muted-foreground">
+                La IA ya lo analizó. Dime en el chat — o con estos botones — qué hago con él:
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <Button onClick={publicarActualYa} disabled={publicando || enviando} className="gap-1.5">
+                  <Rocket className="h-4 w-4" /> Publicar ahora
+                </Button>
+                {[1, 2, 3, 4].map((n) => (
+                  <Button
+                    key={n}
+                    variant="outline"
+                    onClick={() => asignarSemana(n)}
+                    disabled={enviando || publicando}
+                  >
+                    Semana {n}
+                  </Button>
+                ))}
+              </div>
+              {panel && (
+                <p className="text-xs text-muted-foreground">
+                  Sale en:{" "}
+                  <strong>
+                    {REDES_OFICIALES.filter(({ red }) => {
+                      const conectada = panel.channels.some((c) => c.red === red);
+                      if (!conectada) return false;
+                      if (fuenteActual.mediaType === "video") return true;
+                      if (fuenteActual.mediaType === "imagen") return red === "facebook" || red === "instagram";
+                      return red === "facebook";
+                    })
+                      .map(({ label }) => label)
+                      .join(", ") || "ninguna red disponible"}
+                  </strong>{" "}
+                  — las cuentas oficiales de PubliVende.
+                </p>
+              )}
+              {!casa && restantes !== null && (
+                <p className="text-xs text-muted-foreground">
+                  Cada publicación usa 1 compartida; te quedan {restantes}.
+                </p>
+              )}
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* El resultado: así va tu mes */}
+      <div className="mt-6 grid gap-4 lg:grid-cols-[1fr_380px]">
+        <Card className="p-4">
+          <h3 className="mb-3 flex items-center gap-2 font-semibold">
+            <CalendarClock className="h-4 w-4 text-primary" /> Así va tu mes — las 4 semanas
+          </h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {draft.semanas.map((w) => (
+              <div key={w.semana} className="rounded-xl border p-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold">Semana {w.semana}</span>
+                  {w.fuente ? (
+                    <Badge variant="secondary">{nichoLabel(w.nicho)}</Badge>
+                  ) : (
+                    <Badge variant="outline">vacía</Badge>
+                  )}
+                </div>
+                {w.fuente ? (
+                  <>
+                    <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
+                      {fuenteResumen(w.fuente)}
+                    </p>
+                    <p className="mt-1 text-xs">
+                      Nivel {w.nivel} · alcance potencial{" "}
+                      <strong>
+                        {fmtAlcance(w.alcanceMin)}–{fmtAlcance(w.alcanceMax)}
+                      </strong>{" "}
+                      personas
+                    </p>
+                    <ul className="mt-1.5 space-y-1">
+                      {w.slots.map((s, i) => (
+                        <li key={i} className="text-xs text-muted-foreground">
+                          • {fmtFecha(s.fecha)} — {s.redes.join(", ")}
+                          <span className="mt-0.5 line-clamp-3 block pl-2 text-[11px] italic">
+                            “{s.copy}”
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    {w.nota && <p className="mt-1.5 text-xs text-amber-600">{w.nota}</p>}
+                  </>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Pídesela a la IA en el chat: pégale un link o un tema para esta semana.
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+          <Button className="mt-4 w-full" disabled={totalSlots === 0 || programando} onClick={programar}>
+            {programando
+              ? "Programando…"
+              : `Programar el mes (${totalSlots} post${totalSlots === 1 ? "" : "s"})`}
+          </Button>
+          {!casa && panel && (
+            <p className="mt-2 text-center text-xs text-muted-foreground">
+              {restantes === null
+                ? `Plan ${panel.plan}: compartidas ilimitadas.`
+                : `Plan ${panel.plan}: te quedan ${restantes} compartida(s) — cada post programado usa una.`}
+            </p>
+          )}
+          {casa && (
+            <p className="mt-2 text-center text-xs text-muted-foreground">
+              Modo casa: contenido propio para crecer las cuentas oficiales, sin cuota.
+            </p>
+          )}
+        </Card>
+
+        <Card className="p-4">
+          <h3 className="mb-3 font-semibold">Ya programados / publicados</h3>
+          {programadosVisibles.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Nada todavía. Cuando la IA programe o publique algo, aquí ves cómo quedó tu mes.
+            </p>
+          ) : (
+            <ul className="space-y-2.5">
+              {programadosVisibles.map((p) => (
+                <li key={p.id} className="rounded-xl border p-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-medium">
+                        Semana {p.semana} · {p.fecha ? fmtFecha(p.fecha) : "sin fecha"}
+                      </p>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground">{p.copy}</p>
+                      <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        {nichoLabel(p.nicho)} · {p.redes.join(", ")}
+                        {p.alcanceMax > 0 &&
+                          ` · alcance potencial ${fmtAlcance(p.alcanceMin)}–${fmtAlcance(p.alcanceMax)}`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-col items-end gap-1.5">
+                      <Badge
+                        variant={
+                          p.estado === "publicado"
+                            ? "default"
+                            : p.estado === "error"
+                              ? "destructive"
+                              : "secondary"
+                        }
+                      >
+                        {p.estado}
+                      </Badge>
+                      {p.estado === "programado" && (
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="h-6 w-6"
+                          onClick={() => cancelar(p)}
+                          title="Cancelar (devuelve la compartida)"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
+    </div>
+  );
+}

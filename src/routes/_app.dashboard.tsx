@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   Bot, User, Send, Sparkles, CalendarClock, X, Home, Briefcase, Rocket, Wallet, Paperclip,
-  Facebook, Instagram, Music2, Youtube,
+  Facebook, Instagram, Music2, Youtube, AlertTriangle,
 } from "lucide-react";
 import { getSessionToken } from "@/lib/production/session";
 import { Card } from "@/components/ui/card";
@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import {
+  aiHealthFn,
   cancelPlannedPostFn,
   getPlanPanelFn,
   planChatFn,
@@ -133,6 +134,28 @@ function CabinaDifusion() {
   const [input, setInput] = useState("");
   const [adjunto, setAdjunto] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  // [SALUD IA — 2026-11-29] Si el cerebro no responde, la Cabina
+  // lo DECLARA: nada de degradar en silencio a respuestas basicas.
+  const [iaCaida, setIaCaida] = useState(false);
+  useEffect(() => {
+    let vivo = true;
+    const revisar = async () => {
+      const token = getSessionToken();
+      if (!token) return;
+      try {
+        const res = await aiHealthFn({ data: { token } });
+        if (vivo && "ok" in res) setIaCaida(!res.ok);
+      } catch {
+        /* sin red contra el propio servidor: no se afirma nada */
+      }
+    };
+    void revisar();
+    const id = setInterval(() => void revisar(), 120_000);
+    return () => {
+      vivo = false;
+      clearInterval(id);
+    };
+  }, []);
 
   const leerAdjunto = (file: File | undefined | null) => {
     if (!file) return;
@@ -579,6 +602,16 @@ function CabinaDifusion() {
             pégame tu link y dime cómo lo quieres — yo hago el resto
           </span>
         </div>
+        {iaCaida && (
+          <div className="flex items-start gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              Mi cerebro de IA no está respondiendo: estoy trabajando con respuestas básicas.
+              Puedo analizar tu link, programar y publicar igual, pero sin el análisis completo
+              de marketing.
+            </span>
+          </div>
+        )}
         <div className="flex-1 space-y-3 overflow-y-auto p-4">
           {mensajes.map((m, i) => (
             <div key={i} className={cn("flex gap-2", m.rol === "user" && "flex-row-reverse")}>

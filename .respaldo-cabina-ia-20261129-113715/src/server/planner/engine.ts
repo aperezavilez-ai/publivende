@@ -1,0 +1,909 @@
+import { and, asc, desc, eq, gte, inArray } from "drizzle-orm";
+import { getDb, schema } from "@/server/db";
+import type { DbUser } from "@/server/db/schema";
+import { isRealAIEnabled } from "@/server/config";
+import { listHubChannels } from "@/server/red/channels";
+import { publishForUser } from "@/server/publish/service";
+import { generateHubPostOpenAI } from "@/server/ai/openai";
+import { redAcceptsMedia } from "@/lib/red/limits";
+import { boostQuota, createBoostRequest } from "@/server/red/boost";
+import { inferNichoFromText, NICHO_CATALOG, type NichoKey } from "@/services/import/inferNiche";
+import type { Red, ScheduleMeta } from "@/lib/mock/types";
+
+/**
+ * [PLAN IA — 2026-11-29] La pantalla de chat donde el usuario arma su plan
+ * de difusión por SEMANAS (1-4) hablando con la IA: pega un link y dice
+ * «este link lo quiero la semana 1», otro link o el mismo para la semana 2,
+ * y así. La IA clasifica (Cerebro), estima alcance (banco de comunidades),
+ * escribe los copies y, al aprobarse, programa los posts.
+ *
+ * Decisiones de raíz (órdenes de Luis del 2026-11-29):
+ * - Es función de la PLATAFORMA para todos los usuarios, no solo del admin;
+ *   el admin tiene además el modo «casa» para crecer las cuentas oficiales.
+ * - Sustituye y ELIMINA: la página suelta «Campaña interna», el Operador IA
+ *   y el piloto automático dormido (sin pantalla, activo=false).
+ * - Cada post programado de un cliente consume UNA compartida de su plan:
+ *   la cuota vive en boost_requests (boostQuota), así que programar crea el
+ *   post (publishForUser con programar → el cron publish-scheduled lo
+ *   publica solo) Y su boost_request con la revisión IA de siempre.
+ * - La IA aprende: los días/hora de las semanas salen del mejor horario
+ *   real del usuario según sus métricas (post_metrics), no de una plantilla.
+ * - Alcance honesto: potencial del banco de comunidades del nicho a su
+ *   nivel (15%–35% de miembros), etiquetado «potencial», nunca vistas.
+ */
+
+export type NivelAlcance = "local" | "estatal" | "nacional" | "global";
+export const NIVELES_ALCANCE: NivelAlcance[] = ["local", "estatal", "nacional", "global"];
+export const PUBLIVENDE_URL = "https://publivende.mx";
+
+/* ------------------------------------------------------------------ */
+/* Tipos del plan                                                      */
+/* ------------------------------------------------------------------ */
+
+export interface PlanFuente {
+  tipo: "link" | "tema" | "libre";
+  url?: string;
+  titulo?: string;
+  texto?: string;
+  imagen?: string;
+  video?: string;
+  mediaTipo?: "imagen" | "video" | "texto";
+  tema?: string;
+}
+
+export interface PlanSlot {
+  /** Instante ISO en que saldrá el post. */
+  fecha: string;
+  copy: string;
+  redes: Red[];
+  fuente: "ia" | "reglas";
+}
+
+export interface PlanWeek {
+  semana: number;
+  fuente: PlanFuente | null;
+  nicho: NichoKey;
+  nivel: NivelAlcance;
+  alcanceMin: number;
+  alcanceMax: number;
+  comunidades: number;
+  slots: PlanSlot[];
+  /** Aviso de la IA: qué falta para que la semana salga en más redes. */
+  nota?: string;
+}
+
+export interface PlanDraft {
+  semanas: PlanWeek[];
+}
+
+export function emptyDraft(): PlanDraft {
+  return {
+    semanas: [1, 2, 3, 4].map((semana) => ({
+      semana,
+      fuente: null,
+      nicho: "general" as NichoKey,
+      nivel: "nacional" as NivelAlcance,
+      alcanceMin: 0,
+      alcanceMax: 0,
+      comunidades: 0,
+      slots: [],
+    })),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Utilidades puras (batería)                                          */
+/* ------------------------------------------------------------------ */
+
+function norm(value: string | null | undefined): string {
+  return (value ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .trim();
+}
+
+export function formatAlcance(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(".", ",")} M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(".", ",")} mil`;
+  return `${n}`;
+}
+
+export interface WeekRange {
+  semana: number;
+  inicio: Date;
+  fin: Date;
+}
+
+const DAY_MS = 86400000;
+
+/**
+ * Las 4 semanas del plan: la semana en curso (lunes a domingo, hora local
+ * del usuario) y las 3 siguientes. tzOffsetMin = Date.getTimezoneOffset()
+ * del navegador (minutos que se suman a la hora local para llegar a UTC).
+ */
+export function weekRanges(now: Date, tzOffsetMin: number): WeekRange[] {
+  const wall = new Date(now.getTime() - tzOffsetMin * 60000);
+  const monday = new Date(Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate()));
+  const dow = (monday.getUTCDay() + 6) % 7; // 0 = lunes
+  monday.setUTCDate(monday.getUTCDate() - dow);
+  const out: WeekRange[] = [];
+  for (let i = 0; i < 4; i++) {
+    const iniWall = monday.getTime() + i * 7 * DAY_MS;
+    out.push({
+      semana: i + 1,
+      inicio: new Date(iniWall + tzOffsetMin * 60000),
+      fin: new Date(iniWall + 7 * DAY_MS - 1 + tzOffsetMin * 60000),
+    });
+  }
+  return out;
+}
+
+/**
+ * Los instantes de publicación de una semana: hasta 3, en los días
+ * preferidos (aprendidos o lunes/miércoles/viernes) a la hora preferida
+ * (hora local). Solo instantes futuros dentro de la semana; si los días
+ * preferidos ya pasaron, usa los días que queden. Pura.
+ */
+export function slotInstants(
+  range: WeekRange,
+  now: Date,
+  tzOffsetMin: number,
+  diasPref: number[],
+  horaPref: number,
+): Date[] {
+  const iniWall = range.inicio.getTime() - tzOffsetMin * 60000;
+  const orden: number[] = [];
+  for (const d of diasPref) if (d >= 0 && d <= 6 && !orden.includes(d)) orden.push(d);
+  for (let d = 0; d < 7; d++) if (!orden.includes(d)) orden.push(d);
+  const out: Date[] = [];
+  for (const d of orden) {
+    if (out.length >= 3) break;
+    const slotWall = new Date(iniWall + d * DAY_MS);
+    slotWall.setUTCHours(horaPref, 0, 0, 0);
+    const instant = new Date(slotWall.getTime() + tzOffsetMin * 60000);
+    if (instant.getTime() > now.getTime() + 5 * 60000 && instant.getTime() <= range.fin.getTime()) {
+      out.push(instant);
+    }
+  }
+  return out.sort((a, b) => a.getTime() - b.getTime());
+}
+
+export interface ChatIntent {
+  url?: string;
+  semana?: number;
+  mismo: boolean;
+  quitar: boolean;
+  nivel?: NivelAlcance;
+  libre: boolean;
+}
+
+/** Intención del mensaje del chat, determinista (sin IA). Pura. */
+export function parseChatIntent(texto: string): ChatIntent {
+  const urlMatch = texto.match(/https?:\/\/[^\s)]+/i);
+  const t = ` ${norm(texto)} `;
+  const semanaMatch = t.match(/semana\s*([1-4])\b/);
+  let nivel: NivelAlcance | undefined;
+  if (/\bestatal\b/.test(t)) nivel = "estatal";
+  else if (/\blocal\b/.test(t)) nivel = "local";
+  else if (/\bglobal\b|\bmundial\b/.test(t)) nivel = "global";
+  else if (/\bnacional\b/.test(t)) nivel = "nacional";
+  return {
+    url: urlMatch?.[0],
+    semana: semanaMatch ? Number(semanaMatch[1]) : undefined,
+    mismo: /\bmism[oa]\b/.test(t),
+    quitar: /\bquita\b|\bborra\b|\belimina\b|\bvacia\b|\bcancela\b/.test(t),
+    nivel,
+    libre: /\bpropon\w*\b|\blibre\b|\btu elige|\btu decide|\blo que quieras\b|\bsorprendeme\b/.test(t),
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Copys: plantillas por nicho (absorbidas del Operador IA eliminado)  */
+/* ------------------------------------------------------------------ */
+
+export function nicheNombre(nicho: NichoKey): string {
+  return NICHO_CATALOG.find((n) => n.id === nicho)?.nombre ?? "Negocios locales";
+}
+
+function nicheHashtags(nicho: NichoKey): string[] {
+  const entry = NICHO_CATALOG.find((n) => n.id === nicho);
+  const base = entry ? entry.hashtags.slice(0, 4) : ["#NegociosLocales", "#EmprendedoresMX"];
+  return [...base, "#PubliVende"];
+}
+
+const CONSEJO_POR_NICHO: Record<string, string> = {
+  automotriz:
+    "revisa la presión de tus llantas una vez al mes: rodar con la presión correcta ahorra gasolina y alarga la vida de la llanta",
+  belleza_tatuajes:
+    "antes de tatuarte, pide ver trabajos ya cicatrizados del estudio: ahí se nota la verdadera calidad de la línea y el color",
+  gastronomia:
+    "fotografía tu platillo con luz natural junto a una ventana: la comida se vende primero por los ojos y no necesitas equipo caro",
+  hogar_inmuebles:
+    "si rentas o vendes una casa, publica primero las fotos de la fachada y la sala con luz de día: son las dos que deciden si te escriben",
+  servicios_profesionales:
+    "responde los mensajes de tus clientes en menos de 15 minutos: la mayoría contrata al primero que contesta, no al más barato",
+  comercio_general:
+    "publica tu producto con precio visible y botón de WhatsApp: cada paso extra entre «me interesa» y la compra te cuesta ventas",
+  salud_fitness:
+    "la constancia vence a la intensidad: 30 minutos diarios de movimiento sostenido transforman más que un solo día de exceso",
+  tecnologia_gadgets:
+    "antes de cambiar de celular, revisa batería y almacenamiento: muchas veces una limpieza y batería nueva le dan otro año de vida",
+  general:
+    "publica con constancia, no con prisa: tres publicaciones buenas por semana venden más que diez hechas al aventón",
+};
+
+export function invitationSuffix(nicho: NichoKey): string {
+  const tema =
+    nicho === "general" ? "tu giro" : nicheNombre(nicho).split(",")[0].trim().toLowerCase();
+  return (
+    `📣 ¿Tienes un negocio de ${tema}? Con PubliVende publicas una vez y tu anuncio se difunde ` +
+    `en las cuentas y nichos de tu giro, con los mensajes directo a tu WhatsApp. ` +
+    `Empieza gratis 👉 ${PUBLIVENDE_URL}`
+  );
+}
+
+function dayOfYearUtc(d: Date): number {
+  const start = Date.UTC(d.getUTCFullYear(), 0, 0);
+  return Math.floor((d.getTime() - start) / DAY_MS);
+}
+
+/** Copy de plantilla de la CASA (consejo del nicho + invitación). Pura. */
+export function buildTemplateCopy(input: { nicho: NichoKey; date: Date }): string {
+  const consejo = CONSEJO_POR_NICHO[input.nicho] ?? CONSEJO_POR_NICHO.general;
+  const consejoCap = consejo.charAt(0).toUpperCase() + consejo.slice(1);
+  const variant = dayOfYearUtc(input.date) % 3;
+  const hashtags = nicheHashtags(input.nicho).join(" ");
+  const body =
+    variant === 0
+      ? `💡 Consejo del día: ${consejo}.`
+      : variant === 1
+        ? `¿Ya lo haces así? ${consejoCap}. Los negocios que venden por redes lo aplican a diario.`
+        : `Dato útil para tu negocio: ${consejo}. Guárdalo y compártelo con quien lo necesite.`;
+  return `${body}\n\n${invitationSuffix(input.nicho)}\n\n${hashtags}`;
+}
+
+/** Tema para pedirle a la IA contenido de valor. Pura. */
+export function buildAiTema(nicho: NichoKey, date: Date): string {
+  const nombre = nicheNombre(nicho);
+  const variant = dayOfYearUtc(date) % 3;
+  if (variant === 0)
+    return `Un consejo práctico y accionable para negocios de ${nombre} que venden por redes sociales en México`;
+  if (variant === 1)
+    return `Una tendencia o dato útil de hoy para la audiencia de ${nombre} en México, explicado en lenguaje simple`;
+  return `Un error común que cometen los negocios de ${nombre} al vender por redes sociales y cómo evitarlo`;
+}
+
+const PILARES = [
+  "consejo práctico y accionable",
+  "pregunta directa a la audiencia que invite a comentar",
+  "dato útil o tendencia del giro",
+  "error común del giro y cómo evitarlo",
+  "invitación a guardar y compartir el post",
+] as const;
+
+export function pillarForIndex(index: number): string {
+  return PILARES[index % PILARES.length];
+}
+
+/* ------------------------------------------------------------------ */
+/* Alcance: banco de comunidades por nivel (de la Campaña absorbida)   */
+/* ------------------------------------------------------------------ */
+
+interface CommunityLike {
+  nicheId: string;
+  tipoAlcance: string;
+  estado: string;
+  ciudad: string | null;
+  miembrosEstimados: number;
+}
+
+export function filterCommunitiesByNivel<T extends CommunityLike>(
+  communities: T[],
+  nivel: NivelAlcance,
+  ciudad: string,
+  estado: string,
+): T[] {
+  if (nivel === "nacional" || nivel === "global") return communities;
+  if (nivel === "estatal") {
+    const byEstado = communities.filter((c) => norm(c.estado) !== "" && norm(c.estado) === norm(estado));
+    if (byEstado.length) return byEstado;
+    return communities.filter((c) => c.tipoAlcance === "estatal");
+  }
+  const byCiudad = communities.filter((c) => norm(c.ciudad) !== "" && norm(c.ciudad) === norm(ciudad));
+  if (byCiudad.length) return byCiudad;
+  const byEstado = communities.filter((c) => norm(c.estado) !== "" && norm(c.estado) === norm(estado));
+  if (byEstado.length) return byEstado;
+  return communities.filter((c) => c.tipoAlcance === "local");
+}
+
+/** Alcance potencial estimado: misma fórmula del Cerebro (15%–35%). Pura. */
+export function estimateReach(communities: Array<{ miembrosEstimados: number }>): {
+  totalMiembros: number;
+  comunidades: number;
+  min: number;
+  max: number;
+} {
+  const totalMiembros = communities.reduce((acc, c) => acc + (c.miembrosEstimados || 0), 0);
+  return {
+    totalMiembros,
+    comunidades: communities.length,
+    min: Math.round(totalMiembros * 0.15),
+    max: Math.round(totalMiembros * 0.35),
+  };
+}
+
+async function reachFor(nicho: NichoKey, nivel: NivelAlcance, ciudad: string, estado: string) {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(schema.brainCommunities)
+    .where(eq(schema.brainCommunities.activo, true));
+  const delNicho = nicho === "general" ? rows : rows.filter((r) => r.nicheId === nicho);
+  return estimateReach(filterCommunitiesByNivel(delNicho, nivel, ciudad, estado));
+}
+
+/* ------------------------------------------------------------------ */
+/* Canales oficiales                                                   */
+/* ------------------------------------------------------------------ */
+
+export interface PlannerChannel {
+  red: Red;
+  nombre: string;
+}
+
+export async function getPlannerChannels(): Promise<PlannerChannel[]> {
+  const channels = await listHubChannels();
+  const activas = channels.filter((c) => c.activo && c.estadoConexion === "conectada");
+  const seen = new Set<string>();
+  const out: PlannerChannel[] = [];
+  for (const c of activas) {
+    if (seen.has(c.red)) continue;
+    seen.add(c.red);
+    out.push({ red: c.red as Red, nombre: c.nombre });
+  }
+  return out;
+}
+
+function redesForMedia(
+  mediaTipo: "imagen" | "video" | "texto",
+  channels: PlannerChannel[],
+): Red[] {
+  return channels.filter((c) => redAcceptsMedia(c.red, mediaTipo)).map((c) => c.red);
+}
+
+/* ------------------------------------------------------------------ */
+/* Aprendizaje: el mejor horario REAL del usuario (sus métricas)       */
+/* ------------------------------------------------------------------ */
+
+export interface Aprendizaje {
+  dias: number[]; // 0 = lunes … 6 = domingo
+  hora: number; // hora local
+  aprendido: boolean;
+  resumen: string | null;
+}
+
+const DIA_NOMBRES = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
+
+export function diaNombre(dia: number): string {
+  return DIA_NOMBRES[((dia % 7) + 7) % 7];
+}
+
+export async function bestSchedule(userId: string, tzOffsetMin: number): Promise<Aprendizaje> {
+  const fallback: Aprendizaje = { dias: [0, 2, 4], hora: 10, aprendido: false, resumen: null };
+  const db = getDb();
+  const desde = new Date(Date.now() - 120 * DAY_MS);
+  const posts = await db
+    .select({ id: schema.posts.id, fechaPublicacion: schema.posts.fechaPublicacion })
+    .from(schema.posts)
+    .where(
+      and(
+        eq(schema.posts.userId, userId),
+        eq(schema.posts.estado, "publicado"),
+        gte(schema.posts.fechaPublicacion, desde),
+      ),
+    )
+    .orderBy(desc(schema.posts.fechaPublicacion))
+    .limit(80);
+  const conFecha = posts.filter((p) => p.fechaPublicacion);
+  if (conFecha.length < 3) return fallback;
+
+  const metrics = await db
+    .select()
+    .from(schema.postMetrics)
+    .where(
+      inArray(
+        schema.postMetrics.postId,
+        conFecha.map((p) => p.id),
+      ),
+    );
+  const scorePorPost = new Map<string, number>();
+  for (const m of metrics) {
+    const score = (m.alcance ?? m.vistas ?? 0) + (m.likes + m.comentarios) * 15;
+    scorePorPost.set(m.postId, (scorePorPost.get(m.postId) ?? 0) + score);
+  }
+  if (!scorePorPost.size) return fallback;
+
+  const porDia = new Map<number, { total: number; n: number }>();
+  const porHora = new Map<number, { total: number; n: number }>();
+  for (const p of conFecha) {
+    const score = scorePorPost.get(p.id);
+    if (score === undefined) continue;
+    const wall = new Date(p.fechaPublicacion!.getTime() - tzOffsetMin * 60000);
+    const dia = (wall.getUTCDay() + 6) % 7;
+    const hora = Math.min(21, Math.max(8, wall.getUTCHours()));
+    const d = porDia.get(dia) ?? { total: 0, n: 0 };
+    d.total += score;
+    d.n += 1;
+    porDia.set(dia, d);
+    const h = porHora.get(hora) ?? { total: 0, n: 0 };
+    h.total += score;
+    h.n += 1;
+    porHora.set(hora, h);
+  }
+  if (!porDia.size) return fallback;
+
+  // En orden de puntaje (mejor día primero): slotInstants toma los 3
+  // primeros disponibles en ese orden de preferencia.
+  const dias = [...porDia.entries()]
+    .sort((a, b) => b[1].total / b[1].n - a[1].total / a[1].n)
+    .slice(0, 3)
+    .map(([d]) => d);
+  const hora = [...porHora.entries()].sort((a, b) => b[1].total / b[1].n - a[1].total / a[1].n)[0][0];
+  return {
+    dias,
+    hora,
+    aprendido: true,
+    resumen: `Aprendí de tus publicaciones: tu audiencia responde mejor los ${dias
+      .map(diaNombre)
+      .join(", ")} cerca de las ${hora}:00 — las semanas nuevas salen en ese horario.`,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Construcción de una semana                                          */
+/* ------------------------------------------------------------------ */
+
+async function buildCopy(opts: {
+  fuente: PlanFuente;
+  nicho: NichoKey;
+  fecha: Date;
+  indice: number;
+  cuenta: string;
+  redPrincipal: Red;
+  casa: boolean;
+}): Promise<{ copy: string; fuente: "ia" | "reglas" }> {
+  const { fuente, nicho, fecha, indice, cuenta, redPrincipal, casa } = opts;
+  const pilar = pillarForIndex(indice);
+  const hashtags = nicheHashtags(nicho).join(" ");
+  let tema = "";
+  if (fuente.tipo === "link") {
+    const base = (fuente.titulo || fuente.texto || "esta publicación").slice(0, 160);
+    tema = `Difundir esta publicación de ${nicheNombre(nicho)}: «${base}». Enfoque de este post: ${pilar}`;
+  } else if (fuente.tipo === "tema") {
+    tema = `${fuente.tema ?? ""}. Enfoque de este post: ${pilar}`;
+  } else {
+    tema = `${buildAiTema(nicho, fecha)} (Enfoque de este post: ${pilar})`;
+  }
+
+  if (isRealAIEnabled()) {
+    try {
+      const aiCopy = await generateHubPostOpenAI({
+        cuenta,
+        red: redPrincipal,
+        nichos: [nicheNombre(nicho)],
+        tema,
+      });
+      if (aiCopy.trim().length >= 40) {
+        let copy = aiCopy.trim();
+        if (fuente.tipo === "link" && fuente.url) copy = `${copy}\n\n👉 ${fuente.url}`;
+        else if (casa) copy = `${copy}\n\n${invitationSuffix(nicho)}`;
+        return { copy, fuente: "ia" };
+      }
+    } catch (err) {
+      console.error("[planner] IA falló, se usa plantilla:", err);
+    }
+  }
+
+  // Plantillas (fuente «reglas», declarada)
+  if (fuente.tipo === "link") {
+    const base = (fuente.texto || fuente.titulo || "Mira esta publicación").trim();
+    const variants = [
+      `📣 ${base}`,
+      `¿Ya lo viste? ${base}`,
+      `Guarda y comparte esto: ${base}`,
+    ];
+    return {
+      copy: `${variants[indice % variants.length]}\n\n👉 ${fuente.url ?? ""}\n\n${hashtags}`,
+      fuente: "reglas",
+    };
+  }
+  if (casa) return { copy: buildTemplateCopy({ nicho, date: fecha }), fuente: "reglas" };
+  const consejo = CONSEJO_POR_NICHO[nicho] ?? CONSEJO_POR_NICHO.general;
+  const temaCorto = fuente.tipo === "tema" ? (fuente.tema ?? "").trim() : buildAiTema(nicho, fecha);
+  return {
+    copy: `${temaCorto.charAt(0).toUpperCase() + temaCorto.slice(1)}\n\n💡 ${consejo.charAt(0).toUpperCase() + consejo.slice(1)}.\n\n${hashtags}`,
+    fuente: "reglas",
+  };
+}
+
+export async function buildWeek(opts: {
+  fuente: PlanFuente;
+  semana: number;
+  nivel: NivelAlcance;
+  now: Date;
+  tzOffsetMin: number;
+  ciudad: string;
+  estado: string;
+  nichoDefecto: NichoKey;
+  channels: PlannerChannel[];
+  aprendizaje: Aprendizaje;
+  casa: boolean;
+}): Promise<PlanWeek> {
+  const { fuente, semana, nivel, now, tzOffsetMin, channels, aprendizaje, casa } = opts;
+  let nicho: NichoKey;
+  if (fuente.tipo === "link") {
+    nicho = inferNichoFromText(`${fuente.titulo ?? ""} ${fuente.texto ?? ""}`);
+  } else if (fuente.tipo === "tema") {
+    const inferred = inferNichoFromText(fuente.tema ?? "");
+    nicho = inferred !== "general" ? inferred : opts.nichoDefecto;
+  } else {
+    nicho = opts.nichoDefecto;
+  }
+
+  const mediaTipo: "imagen" | "video" | "texto" =
+    fuente.tipo === "link"
+      ? (fuente.mediaTipo ?? "texto")
+      : fuente.imagen
+        ? "imagen"
+        : "texto";
+  const redes = redesForMedia(mediaTipo, channels);
+  const alcance = await reachFor(nicho, nivel, opts.ciudad, opts.estado);
+
+  const ranges = weekRanges(now, tzOffsetMin);
+  const range = ranges[semana - 1];
+  const instants = slotInstants(range, now, tzOffsetMin, aprendizaje.dias, aprendizaje.hora);
+  const cuentaPrincipal = channels.find((c) => c.red === redes[0])?.nombre ?? "PubliVende";
+
+  const slots: PlanSlot[] = [];
+  for (let i = 0; i < instants.length; i++) {
+    const built = await buildCopy({
+      fuente,
+      nicho,
+      fecha: instants[i],
+      indice: i,
+      cuenta: cuentaPrincipal,
+      redPrincipal: redes[0] ?? "facebook",
+      casa,
+    });
+    slots.push({ fecha: instants[i].toISOString(), copy: built.copy, redes, fuente: built.fuente });
+  }
+
+  let nota: string | undefined;
+  if (mediaTipo === "texto") {
+    nota =
+      "Sin imagen ni video, esta semana sale solo en Facebook. Si me pasas una imagen, la agrego a Instagram; con video entra también a TikTok y YouTube.";
+  } else if (mediaTipo === "imagen") {
+    nota = "Con imagen sale en Facebook e Instagram. Si tienes el video, entra también a TikTok y YouTube.";
+  }
+  if (!slots.length) {
+    nota = "Esta semana ya no tiene días disponibles por delante; mueve el contenido a la siguiente semana.";
+  }
+
+  return {
+    semana,
+    fuente,
+    nicho,
+    nivel,
+    alcanceMin: alcance.min,
+    alcanceMax: alcance.max,
+    comunidades: alcance.comunidades,
+    slots,
+    nota,
+  };
+}
+
+/* ------------------------------------------------------------------ */
+/* Conversación: aplicar un mensaje al borrador                        */
+/* ------------------------------------------------------------------ */
+
+function limpiarTema(mensaje: string, url?: string): string {
+  let t = mensaje;
+  if (url) t = t.replace(url, " ");
+  t = t.replace(/semana\s*[1-4]/gi, " ");
+  t = t.replace(
+    /\b(este|esta|el|la|link|enlace|quiero|pon|ponlo|programa|programalo|programala|para|en|de|la|el)\b/gi,
+    " ",
+  );
+  return t.replace(/\s+/g, " ").trim();
+}
+
+export async function applyChatMessage(opts: {
+  user: DbUser;
+  draft: PlanDraft;
+  mensaje: string;
+  fuenteImportada?: PlanFuente | null;
+  tzOffsetMin: number;
+  now: Date;
+  casa: boolean;
+  aprendizaje: Aprendizaje;
+  channels: PlannerChannel[];
+  nichoDefecto: NichoKey;
+}): Promise<{ respuesta: string; draft: PlanDraft }> {
+  const { user, mensaje, tzOffsetMin, now, casa, aprendizaje, channels, nichoDefecto } = opts;
+  const draft: PlanDraft = JSON.parse(JSON.stringify(opts.draft)) as PlanDraft;
+  if (!draft.semanas?.length) Object.assign(draft, emptyDraft());
+  const intent = parseChatIntent(mensaje);
+  const semanaDe = (n: number) => draft.semanas.find((w) => w.semana === n)!;
+
+  if (intent.quitar && intent.semana) {
+    const w = semanaDe(intent.semana);
+    w.fuente = null;
+    w.slots = [];
+    w.nota = undefined;
+    return { respuesta: `Listo, la semana ${intent.semana} quedó vacía. ¿Qué ponemos ahí?`, draft };
+  }
+
+  // Fuente del mensaje
+  let fuente: PlanFuente | null = null;
+  if (opts.fuenteImportada) fuente = opts.fuenteImportada;
+  else if (intent.url) fuente = { tipo: "link", url: intent.url, mediaTipo: "texto" };
+  else if (intent.mismo) {
+    const previa = [...draft.semanas]
+      .filter((w) => w.fuente && (intent.semana ? w.semana < intent.semana : true))
+      .sort((a, b) => b.semana - a.semana)[0];
+    if (previa?.fuente) fuente = { ...previa.fuente };
+  } else if (intent.libre) fuente = { tipo: "libre" };
+  else {
+    const tema = limpiarTema(mensaje, intent.url);
+    if (tema.length >= 4) fuente = { tipo: "tema", tema };
+  }
+
+  const semanaObjetivo =
+    intent.semana ?? draft.semanas.find((w) => !w.fuente)?.semana ?? undefined;
+
+  if (!fuente || !semanaObjetivo) {
+    return {
+      respuesta:
+        "Pégame un link y dime la semana («este link lo quiero la semana 1»), o dime un tema («la semana 2 quiero hablar de…»), o pídeme «propón la semana 3» y la armo yo.",
+      draft,
+    };
+  }
+
+  const week = semanaDe(semanaObjetivo);
+  const nivel = intent.nivel ?? week.nivel ?? "nacional";
+  const built = await buildWeek({
+    fuente,
+    semana: semanaObjetivo,
+    nivel,
+    now,
+    tzOffsetMin,
+    ciudad: user.ciudad ?? "",
+    estado: "",
+    nichoDefecto,
+    channels,
+    aprendizaje,
+    casa,
+  });
+  draft.semanas[draft.semanas.indexOf(week)] = built;
+
+  const rangoTxt =
+    built.alcanceMax > 0
+      ? `alcance potencial ${formatAlcance(built.alcanceMin)}–${formatAlcance(built.alcanceMax)} personas (banco de ${built.comunidades} comunidades del nicho)`
+      : "sin comunidades del banco para estimar alcance";
+  const detalleSlots = built.slots
+    .map((s) => {
+      const wall = new Date(new Date(s.fecha).getTime() - tzOffsetMin * 60000);
+      const dia = diaNombre((wall.getUTCDay() + 6) % 7);
+      return `${dia} ${wall.getUTCDate()} a las ${aprendizaje.hora}:00`;
+    })
+    .join(", ");
+  let respuesta =
+    `Semana ${semanaObjetivo} lista: ${nicheNombre(built.nicho)}, nivel ${nivel}, ${rangoTxt}. ` +
+    (built.slots.length
+      ? `Sale ${detalleSlots} en ${(built.slots[0]?.redes ?? []).join(", ") || "ninguna red disponible"}.`
+      : "Sin días disponibles esta semana.") +
+    (built.nota ? ` ${built.nota}` : "");
+
+  if (!casa) {
+    const quota = await boostQuota(user);
+    const totalPlan = draft.semanas.reduce((acc, w) => acc + w.slots.length, 0);
+    if (quota.limite !== null) {
+      const restantes = Math.max(0, quota.limite - quota.usados);
+      respuesta +=
+        totalPlan > restantes
+          ? ` Ojo: tu plan tiene ${restantes} compartida(s) disponible(s) y el plan lleva ${totalPlan} posts — al programar entrarán los primeros ${restantes}.`
+          : ` Llevas ${totalPlan} post(s) en el plan; tu plan tiene ${restantes} compartida(s) disponible(s).`;
+    }
+  }
+
+  const siguiente = draft.semanas.find((w) => !w.fuente);
+  if (siguiente) respuesta += ` ¿Seguimos con la semana ${siguiente.semana}?`;
+  else respuesta += " Ya están las 4 semanas. Cuando quieras, pulsa «Programar plan» y todo sale solo a su hora.";
+  return { respuesta, draft };
+}
+
+/* ------------------------------------------------------------------ */
+/* Programar el plan (crear los posts)                                 */
+/* ------------------------------------------------------------------ */
+
+export interface ProgramResult {
+  programados: number;
+  sinCuota: number;
+  fallos: Array<{ semana: number; fecha: string; motivo: string }>;
+}
+
+export async function programPlan(opts: {
+  user: DbUser;
+  draft: PlanDraft;
+  casa: boolean;
+}): Promise<ProgramResult> {
+  const { user, draft, casa } = opts;
+  let restantes = Infinity;
+  if (!casa) {
+    const quota = await boostQuota(user);
+    restantes = quota.limite === null ? Infinity : Math.max(0, quota.limite - quota.usados);
+  }
+
+  const pendientes: Array<{ week: PlanWeek; slot: PlanSlot }> = [];
+  for (const week of draft.semanas) {
+    if (!week.fuente) continue;
+    for (const slot of week.slots) pendientes.push({ week, slot });
+  }
+  pendientes.sort((a, b) => a.slot.fecha.localeCompare(b.slot.fecha));
+
+  let programados = 0;
+  let sinCuota = 0;
+  const fallos: ProgramResult["fallos"] = [];
+
+  for (const { week, slot } of pendientes) {
+    if (restantes <= 0) {
+      sinCuota++;
+      continue;
+    }
+    const fuente = week.fuente!;
+    const tipo: "texto" | "imagen" | "video" =
+      fuente.tipo === "link"
+        ? (fuente.mediaTipo ?? "texto")
+        : fuente.imagen
+          ? "imagen"
+          : "texto";
+    const meta: ScheduleMeta = {
+      plan: {
+        semana: week.semana,
+        casa,
+        nicho: week.nicho,
+        nivel: week.nivel,
+        fuente_tipo: fuente.tipo,
+        fuente_url: fuente.url,
+        fuente: slot.fuente,
+        alcance_min: week.alcanceMin,
+        alcance_max: week.alcanceMax,
+        generado_at: new Date().toISOString(),
+      },
+    };
+    try {
+      const res = await publishForUser({
+        userId: user.id,
+        post: {
+          tipo,
+          media_url: fuente.video ?? fuente.imagen ?? "",
+          copy: slot.copy,
+          redes: slot.redes,
+          source_url: fuente.url,
+          programar: slot.fecha,
+          nicho_label: nicheNombre(week.nicho),
+          schedule_meta: meta,
+        },
+      });
+      if (!res.ok) {
+        fallos.push({ semana: week.semana, fecha: slot.fecha, motivo: res.error ?? "No se pudo guardar el post" });
+        continue;
+      }
+      const postId = (res as { post?: { id: string } }).post?.id;
+      if (!casa) {
+        if (!postId) throw new Error("El post se guardó sin id");
+        // La compartida se cobra aquí: boost_request + revisión IA de siempre.
+        await createBoostRequest(user.id, postId);
+      }
+      programados++;
+      restantes--;
+    } catch (err) {
+      fallos.push({
+        semana: week.semana,
+        fecha: slot.fecha,
+        motivo: err instanceof Error ? err.message : "Error inesperado",
+      });
+    }
+  }
+  return { programados, sinCuota, fallos };
+}
+
+/* ------------------------------------------------------------------ */
+/* Posts ya programados por el Plan IA                                 */
+/* ------------------------------------------------------------------ */
+
+export interface PlannedPost {
+  id: string;
+  fecha: string | null;
+  estado: string;
+  copy: string;
+  semana: number;
+  casa: boolean;
+  nicho: string;
+  nivel: string;
+  alcanceMin: number;
+  alcanceMax: number;
+  redes: Red[];
+}
+
+export async function listPlannedPosts(userId: string): Promise<PlannedPost[]> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(schema.posts)
+    .where(eq(schema.posts.userId, userId))
+    .orderBy(asc(schema.posts.fechaProgramada))
+    .limit(200);
+  const out: PlannedPost[] = [];
+  for (const p of rows) {
+    const meta = p.scheduleMeta as ScheduleMeta | null;
+    if (!meta?.plan) continue;
+    if (!["programado", "publicado", "error"].includes(p.estado)) continue;
+    // Sincronización perezosa: si el post ya salió, su boost también.
+    if (p.estado === "publicado" && !meta.plan.casa) {
+      const boosts = await db
+        .select()
+        .from(schema.boostRequests)
+        .where(eq(schema.boostRequests.postId, p.id));
+      for (const b of boosts) {
+        if (b.estado !== "publicado" && b.estado !== "rechazado") {
+          await db
+            .update(schema.boostRequests)
+            .set({ estado: "publicado", publicadoAt: p.fechaPublicacion ?? new Date(), updatedAt: new Date() })
+            .where(eq(schema.boostRequests.id, b.id));
+        }
+      }
+    }
+    out.push({
+      id: p.id,
+      fecha: p.fechaProgramada?.toISOString() ?? null,
+      estado: p.estado,
+      copy: p.copy,
+      semana: meta.plan.semana,
+      casa: meta.plan.casa,
+      nicho: meta.plan.nicho,
+      nivel: meta.plan.nivel,
+      alcanceMin: meta.plan.alcance_min,
+      alcanceMax: meta.plan.alcance_max,
+      redes: (p.redesDestino ?? []) as Red[],
+    });
+  }
+  return out;
+}
+
+export async function cancelPlannedPost(user: DbUser, postId: string): Promise<{ ok: boolean; error?: string }> {
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(schema.posts)
+    .where(and(eq(schema.posts.id, postId), eq(schema.posts.userId, user.id)))
+    .limit(1);
+  const post = rows[0];
+  if (!post) return { ok: false, error: "Publicación no encontrada" };
+  if (post.estado !== "programado") return { ok: false, error: "Esa publicación ya no está programada" };
+  await db
+    .update(schema.posts)
+    .set({ estado: "borrador", fechaProgramada: null })
+    .where(eq(schema.posts.id, postId));
+  // Cancelar devuelve la compartida: el boost se rechaza con motivo y la
+  // cuota (que excluye rechazados) lo deja de contar.
+  const meta = post.scheduleMeta as ScheduleMeta | null;
+  if (!meta?.plan?.casa) {
+    await db
+      .update(schema.boostRequests)
+      .set({ estado: "rechazado", motivoRechazo: "Cancelado desde el Plan IA", updatedAt: new Date() })
+      .where(eq(schema.boostRequests.postId, postId));
+  }
+  return { ok: true };
+}

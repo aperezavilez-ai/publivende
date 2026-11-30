@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { isProductionMode, isRealAIEnabled } from "@/server/config";
 import { generateMarketingBrainReplyOpenAI } from "@/server/ai/openai";
+import { probeAiHealth } from "@/server/ai/health";
 import { stageDataUrlMedia } from "@/server/publish/host-media";
 import { verifySessionToken } from "@/server/auth/crypto";
 import { findUserById } from "@/server/auth/users";
@@ -373,6 +374,29 @@ export const cancelPlannedPostFn = createServerFn({ method: "POST" })
       if (!result.ok) return { ok: false as const, error: result.error ?? "No se pudo cancelar" };
       const programados = await listPlannedPosts(user.id);
       return { ok: true as const, programados };
+    } catch (err) {
+      return { ok: false as const, error: errorMessage(err) };
+    }
+  });
+
+/**
+ * [SALUD IA — 2026-11-29] Estado real del cerebro para la
+ * Cabina y para Red PubliVende: la causa del fallo (motivo)
+ * solo viaja si quien pregunta es administrador; al usuario
+ * solo le llega si la IA responde o no, sin nombrar proveedor.
+ */
+export const aiHealthFn = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ token: z.string() }))
+  .handler(async ({ data }) => {
+    try {
+      const user = await requireUser(data.token);
+      const health = await probeAiHealth();
+      return {
+        ok: health.ok,
+        checkedAt: health.checkedAt,
+        ms: health.ms,
+        ...(user.isAdmin && health.motivo ? { motivo: health.motivo } : {}),
+      };
     } catch (err) {
       return { ok: false as const, error: errorMessage(err) };
     }

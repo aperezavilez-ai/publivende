@@ -31,6 +31,7 @@ import {
   redSyncAdminAccountsToHub,
   redUpdateChannel,
 } from "@/lib/api/red.functions";
+import { aiHealthFn } from "@/lib/api/planner.functions";
 import type { Red } from "@/lib/mock/types";
 import {
   getDiscoveredCommunities,
@@ -68,6 +69,14 @@ function RedPage() {
   const [filtro, setFiltro] = useState<"pendiente" | "publicado" | "rechazado" | "todos">("pendiente");
   const [modalConectarOpen, setModalConectarOpen] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  // [SALUD IA — 2026-11-29] Sonda del cerebro visible al admin,
+  // con la causa del fallo (al usuario solo le llega si/no).
+  const [saludIa, setSaludIa] = useState<{
+    ok: boolean;
+    checkedAt: string;
+    ms: number;
+    motivo?: string;
+  } | null>(null);
 
   async function load() {
     const token = getSessionToken();
@@ -80,6 +89,22 @@ function RedPage() {
 
   useEffect(() => {
     if (user?.is_admin) void load();
+  }, [user?.is_admin]);
+
+  useEffect(() => {
+    if (!user?.is_admin) return;
+    const token = getSessionToken();
+    if (!token) return;
+    void aiHealthFn({ data: { token } }).then((res) => {
+      if ("checkedAt" in res && "ms" in res) {
+        setSaludIa({
+          ok: res.ok,
+          checkedAt: res.checkedAt,
+          ms: res.ms,
+          motivo: "motivo" in res ? res.motivo : undefined,
+        });
+      }
+    });
   }, [user?.is_admin]);
 
   async function conectar(red: Red) {
@@ -172,6 +197,31 @@ function RedPage() {
           </Button>
         </div>
       </div>
+
+      {/* [SALUD IA] Estado del cerebro de marketing, en vivo */}
+      {saludIa && (
+        <div
+          className={cn(
+            "mb-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+            saludIa.ok
+              ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+              : "border-red-300 bg-red-50 text-red-800",
+          )}
+        >
+          <span className={cn("h-2 w-2 rounded-full", saludIa.ok ? "bg-emerald-500" : "bg-red-500")} />
+          {saludIa.ok ? (
+            <span>
+              IA de marketing: <strong>respondiendo</strong> ({saludIa.ms} ms, sonda de las{" "}
+              {new Date(saludIa.checkedAt).toLocaleTimeString("es-MX")})
+            </span>
+          ) : (
+            <span>
+              IA de marketing: <strong>SIN RESPUESTA</strong> — la Cabina está en respuestas básicas.
+              {saludIa.motivo ? ` Causa: ${saludIa.motivo}` : ""}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Descubrimiento real: primer bloque tras el encabezado */}
       <DiscoveryCard />
