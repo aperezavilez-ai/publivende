@@ -7,12 +7,33 @@ import { join } from "node:path";
 import { hostPublicBuffer, publicBufferUrl } from "./host-media";
 
 const require = createRequire(import.meta.url);
-const ffmpegPath = require("ffmpeg-static") as string | null;
+let ffmpegPathCache: string | null | undefined;
+
+/**
+ * El binario se resuelve TARDE y dentro de un try: si el
+ * entorno no lo trae, la conversion falla con su causa solo
+ * en TikTok/YouTube y el resto del sistema ni se entera.
+ * Jamas debe tumbar el arranque del servidor: el require en
+ * el arranque dejo todo el sitio en 500 el 2026-11-29.
+ */
+function rutaFfmpeg(): string {
+  if (ffmpegPathCache === undefined) {
+    try {
+      ffmpegPathCache = require("ffmpeg-static") as string | null;
+    } catch {
+      ffmpegPathCache = null;
+    }
+  }
+  if (!ffmpegPathCache) {
+    throw new Error("El convertidor de video no esta disponible en este servidor.");
+  }
+  return ffmpegPathCache;
+}
 
 function runFfmpeg(args: string[], timeoutMs: number): Promise<void> {
   return new Promise((resolve, reject) => {
     execFile(
-      ffmpegPath as string,
+      rutaFfmpeg(),
       args,
       { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
       (err, _stdout, stderr) => {
@@ -46,9 +67,9 @@ export async function videoDesdeImagen(userId: string, imageUrl: string): Promis
   const cached = await publicBufferUrl(userId, fileId, "video/mp4");
   if (cached) return cached;
 
-  if (!ffmpegPath) {
-    throw new Error("El convertidor de video no esta disponible en el servidor.");
-  }
+  // Resolucion temprana: si el binario no existe en este
+  // entorno, se falla ANTES de descargar nada, con la causa.
+  rutaFfmpeg();
 
   const res = await fetch(imageUrl);
   if (!res.ok) throw new Error(`No se pudo descargar la imagen para el video (${res.status}).`);
