@@ -395,6 +395,8 @@ export async function generateDifusionPostOpenAI(input: {
   negocio: string;
   nicho: string;
   textoBase: string;
+  titulo?: string;
+  mediaTipo?: string;
   red: string;
   pilar: string;
   indice?: number;
@@ -402,7 +404,7 @@ export async function generateDifusionPostOpenAI(input: {
   const ai = getClient();
   const res = await ai.chat.completions.create({
     model: getMeaiModel(),
-    temperature: 0.9,
+    temperature: 0.7,
     max_tokens: 600,
     messages: [
       {
@@ -415,11 +417,16 @@ Estructura obligatoria:
 3. LLAMADA A LA ACCIÓN clara: comentar, guardar, compartir o escribir por WhatsApp si el texto base trae número.
 4. Cierra con 3 a 5 hashtags del giro (sin contar #PubliVende, que se agrega aparte).
 REESCRIBE, no copies: PROHIBIDO pegar el texto base tal cual o volcarlo entero. Reescribe con tus palabras en MÁXIMO 400 caracteres, conservando intactos SOLO los datos duros del original (precio, teléfono/WhatsApp, condiciones). Si el original es largo, quédate con la oferta central: el resto sobra.
+5. FIDELIDAD AL CONTENIDO REAL (regla dura): el post trata EXACTAMENTE del contenido entregado — su título, su tema y su texto base. Nómbalo: si es un video, un episodio, un producto o un servicio, el texto habla DE ESO, no del giro en general. Si el material trae poco texto (solo el título o unas palabras), NO inventes tramas, historias, ofertas ni resultados: invita a ver el contenido apoyándote SOLO en el título, el nombre del negocio y el giro. Un texto corto y fiel vale más que uno largo e inventado.
 Responde SOLO con el texto de la publicación.`,
       },
       {
         role: "user",
-        content: `Texto base del cliente: «${input.textoBase.slice(0, 500)}». Enfoque de este post: ${input.pilar}. Es el post número ${(input.indice ?? 0) + 1} de la semana: gancho y redacción distintos a los de los demás posts de la misma publicación.`,
+        content:
+          `Contenido a difundir — negocio/página: «${input.negocio}».` +
+          (input.titulo ? ` Título del contenido: «${input.titulo.slice(0, 200)}».` : "") +
+          (input.mediaTipo ? ` Medio: ${input.mediaTipo}.` : "") +
+          ` Texto base del cliente: «${input.textoBase.slice(0, 500)}». Enfoque de este post: ${input.pilar}. Es el post número ${(input.indice ?? 0) + 1} de la semana: gancho y redacción distintos a los de los demás posts de la misma publicación.`,
       },
     ],
   });

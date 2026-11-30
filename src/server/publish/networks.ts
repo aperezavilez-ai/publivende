@@ -355,6 +355,32 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
     return { red: "tiktok", surface: "fyp", ok: false, error: "TikTok requiere video con URL pública" };
   }
 
+  // [TIKTOK POR BYTES — 2026-11-30] PULL_FROM_URL murio en vivo:
+  // TikTok exige que el dominio del video este verificado como
+  // propio en la app, y el video vive en el dominio de Supabase,
+  // que no se puede verificar («Please review our URL ownership
+  // verification rules», medido el 2026-11-30). Se sube el
+  // ARCHIVO por bytes (FILE_UPLOAD): ningun dominio de por medio.
+  const mediaRes = await fetch(input.mediaUrl);
+  if (!mediaRes.ok) {
+    return {
+      red: "tiktok",
+      surface: "fyp",
+      ok: false,
+      error: `No se pudo descargar el video para TikTok (${mediaRes.status})`,
+    };
+  }
+  const buf = Buffer.from(await mediaRes.arrayBuffer());
+  const size = buf.length;
+  if (size === 0) {
+    return { red: "tiktok", surface: "fyp", ok: false, error: "El video para TikTok llego vacio" };
+  }
+  // Troceo valido para TikTok: cada trozo entre 5 y 64 MB; un
+  // video de hasta 64 MB puede ir en un solo trozo de su tamano.
+  const MAX_CHUNK = 64 * 1024 * 1024;
+  const totalChunks = Math.max(1, Math.ceil(size / MAX_CHUNK));
+  const chunkSize = Math.ceil(size / totalChunks);
+
   const initRes = await fetch("https://open.tiktokapis.com/v2/post/publish/video/init/", {
     method: "POST",
     headers: {
@@ -369,15 +395,41 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
         disable_comment: false,
         disable_stitch: false,
       },
-      source_info: { source: "PULL_FROM_URL", video_url: input.mediaUrl },
+      source_info: {
+        source: "FILE_UPLOAD",
+        video_size: size,
+        chunk_size: chunkSize,
+        total_chunk_count: totalChunks,
+      },
     }),
   });
   const initJson = (await initRes.json()) as {
-    data?: { publish_id?: string };
+    data?: { publish_id?: string; upload_url?: string };
     error?: { message?: string };
   };
-  if (!initJson.data?.publish_id) {
+  if (!initJson.data?.publish_id || !initJson.data?.upload_url) {
     return { red: "tiktok", surface: "fyp", ok: false, error: initJson.error?.message ?? "TikTok init falló" };
+  }
+  for (let i = 0; i < totalChunks; i++) {
+    const start = i * chunkSize;
+    const end = Math.min(size, start + chunkSize) - 1;
+    const upRes = await fetch(initJson.data.upload_url, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "video/mp4",
+        "Content-Length": String(end - start + 1),
+        "Content-Range": `bytes ${start}-${end}/${size}`,
+      },
+      body: buf.subarray(start, end + 1),
+    });
+    if (!(upRes.status === 200 || upRes.status === 201 || upRes.status === 206)) {
+      return {
+        red: "tiktok",
+        surface: "fyp",
+        ok: false,
+        error: `TikTok rechazo el trozo ${i + 1} de ${totalChunks} (${upRes.status})`,
+      };
+    }
   }
   // Real v1: el publish_id solo prueba que TikTok aceptó el envío, NO que
   // publicó. Éxito únicamente con la confirmación PUBLISH_COMPLETE.

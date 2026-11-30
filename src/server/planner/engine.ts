@@ -811,9 +811,11 @@ async function buildCopy(opts: {
       const aiCopy =
         !casa && fuente.tipo !== "libre"
           ? await generateDifusionPostOpenAI({
-              negocio: opts.negocio || nicheNombre(nicho),
+              negocio: opts.negocio || fuente.negocio || nicheNombre(nicho),
               nicho: nicheNombre(nicho),
               textoBase: fuente.tipo === "link" ? (fuente.texto || fuente.titulo || "") : (fuente.tema ?? ""),
+              titulo: fuente.tipo === "link" ? (fuente.titulo ?? "") : "",
+              mediaTipo: fuente.mediaTipo ?? "",
               red: redPrincipal,
               pilar,
               indice,
@@ -1207,13 +1209,23 @@ export function planTexto(p: PlanPropuesta, tzOffsetMin: number, encabezado: str
   const medio = f.video
     ? "video real (el archivo si llego en la captacion)"
     : f.mediaTipo === "video"
-      ? "un VIDEO, pero en la captacion solo llego su portada (foto): asi NO puede salir en TikTok ni YouTube"
+      ? "un VIDEO; en la captacion solo llego su portada (foto): Instagram sale con la foto, y TikTok y YouTube con el video que el motor genera de esa portada"
       : f.imagen || f.mediaTipo === "imagen"
         ? "imagen"
         : "solo texto";
+  // [ANALISIS REAL — 2026-11-30] El plan NOMBARA el contenido
+  // (su titulo) y DECLARA cuando el link trajo poco texto: la
+  // IA trabaja con lo que el link trae, sin inventar; si falta
+  // contexto, lo pide en vez de rellenar con texto generico.
+  const contenidoTxt =
+    f.tipo === "link" && f.titulo ? ` Contenido: «${f.titulo.slice(0, 140)}».` : "";
+  const pocoTexto =
+    f.tipo === "link" && (f.texto ?? "").trim().length < 80
+      ? " OJO: este link trajo poco texto (casi solo el titulo), asi que los textos se escriben SOLO desde el titulo y el negocio, sin inventar datos. Si me pegas aqui de que trata el contenido (o el texto de la publicacion), los reescribo con eso y quedan mucho mas fuertes."
+      : "";
   const analisis =
     f.tipo === "link"
-      ? `Analice tu link: es de ${f.negocio || "un negocio"} — giro ${w.detecto ?? nicheNombre(w.nicho)}. Medio: ${medio}.`
+      ? `Analice tu link: es de ${f.negocio || "un negocio"} — giro ${w.detecto ?? nicheNombre(w.nicho)}. Medio: ${medio}.${contenidoTxt}${pocoTexto}`
       : `Tema: ${f.tema || "libre"} — giro ${w.detecto ?? nicheNombre(w.nicho)}. Medio: ${medio}.`;
   const fechas = w.slots
     .map((s) => {
