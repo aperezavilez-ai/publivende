@@ -337,7 +337,12 @@ export const publishNowFn = createServerFn({ method: "POST" })
         ok: true as const,
         postId: postId ?? null,
         redes: prep.redes,
-        superficies: res.surfaces.map((s) => ({ red: s.red, ok: s.ok, error: s.error ?? null })),
+        superficies: res.surfaces.map((s) => ({
+          red: s.red,
+          ok: s.ok,
+          error: s.error ?? null,
+          channel_name: s.channel_name ?? null,
+        })),
         programados,
       };
     } catch (err) {

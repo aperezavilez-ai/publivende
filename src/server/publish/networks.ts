@@ -381,6 +381,15 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   const totalChunks = Math.max(1, Math.ceil(size / MAX_CHUNK));
   const chunkSize = Math.ceil(size / totalChunks);
 
+  // [TIKTOK SANDBOX — 2026-11-30] La app sigue sin revision de
+  // Produccion (llave Sandbox, empieza con «sb»): TikTok SOLO
+  // permite publicar en PRIVADO (SELF_ONLY) a las apps no
+  // auditadas; pedir PUBLIC_TO_EVERYONE mato la publicacion con
+  // su error generico de «integration guidelines» (medido el
+  // 2026-11-30). En Sandbox se publica privado y se DECLARA;
+  // con las llaves de Produccion (Fase 2) vuelve solo a publico.
+  const esSandbox = (process.env.TIKTOK_CLIENT_KEY ?? "").startsWith("sb");
+
   const initRes = await fetch("https://open.tiktokapis.com/v2/post/publish/video/init/", {
     method: "POST",
     headers: {
@@ -390,7 +399,7 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
     body: JSON.stringify({
       post_info: {
         title: input.copy.slice(0, 150),
-        privacy_level: "PUBLIC_TO_EVERYONE",
+        privacy_level: esSandbox ? "SELF_ONLY" : "PUBLIC_TO_EVERYONE",
         disable_duet: false,
         disable_comment: false,
         disable_stitch: false,
@@ -447,7 +456,7 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   return {
     red: "tiktok",
     surface: "fyp",
-    channel_name: "For You Page",
+    channel_name: esSandbox ? "For You Page (privado: app en Sandbox)" : "For You Page",
     external_id: initJson.data.publish_id,
     ok: true,
   };
