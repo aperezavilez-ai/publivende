@@ -277,6 +277,9 @@ function CabinaDifusion() {
           (malRedes.length
             ? ` No salió en: ${malRedes.map((s) => `${s.red}${s.error ? ` (${s.error})` : ""}`).join(", ")}.`
             : " Todas las redes lo recibieron.") +
+          (malRedes.some((s) => s.red === "tiktok") && res.tiktokSandbox === false
+            ? " OJO: el servidor NO está viendo la llave de TikTok como Sandbox (no empieza con «sb»), así que pidió publicar en público y TikTok lo rechazó. Hay que revisar TIKTOK_CLIENT_KEY en Vercel."
+            : "") +
           (notasPrivado.length
             ? ` Ojo: ${notasPrivado.map((s) => s.red).join(", ")} salió como PRIVADO porque la app sigue en Sandbox; será público cuando TikTok apruebe Producción.`
             : "") +
@@ -810,6 +813,13 @@ function CabinaDifusion() {
               )}
             </div>
           </div>
+          {/* [DIAGNOSTICO] La huella de la importacion, visible:
+              que llave leyo el post y si el video real llego. */}
+          {fuenteActual.importDiag && (
+            <p className="mt-3 break-words rounded-md bg-muted/60 p-2 text-[11px] leading-relaxed text-muted-foreground">
+              Diagnóstico de importación: {fuenteActual.importDiag}
+            </p>
+          )}
         </Card>
       )}
 

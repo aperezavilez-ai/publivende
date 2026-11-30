@@ -146,8 +146,8 @@ interface GraphPage {
 }
 
 type GraphOutcome =
-  | { post: { caption: string; imageUrl: string; videoUrl: string; title?: string; pageName: string } }
-  | { diag: string };
+  | { post: { caption: string; imageUrl: string; videoUrl: string; title?: string; pageName: string }; huella: string }
+  | { diag: string; huella: string };
 
 /**
  * Lee el post REAL desde Graph API con el token verdadero del usuario
@@ -169,11 +169,16 @@ async function fetchFromGraphApi(
     data?: GraphPage[];
     error?: { message?: string };
   };
+  // [DIAGNOSTICO — 2026-11-30] Huella visible de la importacion: cada
+  // escalon de la lectura queda escrito y llega a la pantalla, para
+  // nunca mas corregir a ciegas por que un video no llego.
+  const huella: string[] = [];
   if (pagesJson.error) {
-    return { diag: `Meta rechazó tu conexión de Facebook: ${pagesJson.error.message ?? "token inválido"}. Reconecta Facebook en Configuración → Redes.` };
+    return { diag: `Meta rechazó tu conexión de Facebook: ${pagesJson.error.message ?? "token inválido"}. Reconecta Facebook en Configuración → Redes.`, huella: "la lista de paginas fue rechazada" };
   }
   const pages = pagesJson.data ?? [];
-  if (!pages.length) return { diag: "Tu conexión de Facebook no devolvió ninguna página." };
+  if (!pages.length) return { diag: "Tu conexión de Facebook no devolvió ninguna página.", huella: "sin paginas administradas" };
+  huella.push(`paginas que administras: ${pages.map((p) => p.name).join(", ")}`);
 
   const slug = extractFacebookPageName(finalUrl);
   const ownerPage =
@@ -198,14 +203,8 @@ async function fetchFromGraphApi(
 
   // 1) El post exacto del link, probando los tokens con acceso probable
   const postId = extractPostId(finalUrl);
+  huella.push(postId ? `id del post: ${postId}` : "la URL resuelta no trajo id de post");
   if (postId) {
-    const tokens = [
-      ...new Set(
-        [ownerPage?.access_token, userToken, connectedPage.access_token].filter(
-          (t): t is string => !!t,
-        ),
-      ),
-    ];
     // [VIDEO DEL DUENO — 2026-11-30] El archivo de video
     // (attachments.media.source) SOLO lo entrega el token de la
     // pagina DUENA del post. Un link /reel/ no trae el nombre de
@@ -216,36 +215,71 @@ async function fetchFromGraphApi(
     // portada. Antes el bucle devolvia el primer post con texto
     // o foto (leido con el token de usuario) y el video real de
     // los reels de sus otras paginas nunca llegaba.
-    const leerPost = async (token: string): Promise<GraphPost | null> => {
+    const escalera: Array<{ token: string; etiqueta: string }> = [];
+    const yaEnEscalera = new Set<string>();
+    const sumarToken = (token: string | undefined, etiqueta: string) => {
+      if (token && !yaEnEscalera.has(token)) {
+        yaEnEscalera.add(token);
+        escalera.push({ token, etiqueta });
+      }
+    };
+    sumarToken(ownerPage?.access_token, `la pagina del link (${ownerPage?.name ?? "?"})`);
+    sumarToken(userToken, "tu token de usuario");
+    sumarToken(connectedPage.access_token, `la pagina conectada (${connectedPage.name})`);
+    const leerPost = async (token: string, etiqueta: string): Promise<GraphPost | null> => {
       try {
         const res = await fetch(
           `https://graph.facebook.com/v21.0/${postId}?fields=${POST_FIELDS}&access_token=${encodeURIComponent(token)}`,
         );
-        const post = (await res.json()) as GraphPost & { error?: unknown };
-        if (!post.error && (post.message || imageFromPost(post) || videoFromPost(post))) return post;
+        const post = (await res.json()) as GraphPost & { error?: { message?: string } };
+        if (post.error) {
+          huella.push(`con ${etiqueta}: Graph rechazo la lectura (${post.error.message ?? "error sin mensaje"})`);
+          return null;
+        }
+        if (post.message || imageFromPost(post) || videoFromPost(post)) {
+          huella.push(
+            `con ${etiqueta}: post leido — autor «${post.from?.name ?? "?"}» (id ${post.from?.id ?? "?"}), adjuntos ${post.attachments?.data?.length ?? 0}, archivo de video ${videoFromPost(post) ? "SI llego" : "NO llego"}`,
+          );
+          return post;
+        }
+        huella.push(`con ${etiqueta}: Graph devolvio el post vacio`);
       } catch {
-        /* siguiente token */
+        huella.push(`con ${etiqueta}: la lectura no respondio`);
       }
       return null;
     };
     let sinVideo: GraphPost | null = null;
     const tokensProbados = new Set<string>();
-    for (const token of tokens) {
+    for (const { token, etiqueta } of escalera) {
       tokensProbados.add(token);
-      const post = await leerPost(token);
+      const post = await leerPost(token, etiqueta);
       if (!post) continue;
       if (videoFromPost(post)) {
-        return { post: toResult(post, ownerPage?.name ?? connectedPage.name) };
+        huella.push("veredicto: el video real SI llego en la captacion");
+        return { post: toResult(post, ownerPage?.name ?? connectedPage.name), huella: huella.join(" · ") };
       }
       sinVideo = sinVideo ?? post;
     }
     if (sinVideo) {
       const duena = sinVideo.from?.id ? pages.find((p) => p.id === sinVideo.from!.id) : undefined;
+      huella.push(
+        duena
+          ? `el autor SI es una pagina que administras: ${duena.name}`
+          : `el autor («${sinVideo.from?.name ?? "?"}», id ${sinVideo.from?.id ?? "?"}) NO esta entre tus paginas administradas`,
+      );
       if (duena && !tokensProbados.has(duena.access_token)) {
-        const post = await leerPost(duena.access_token);
-        if (post) return { post: toResult(post, duena.name) };
+        const post = await leerPost(duena.access_token, `re-lectura con la pagina duena (${duena.name})`);
+        if (post) {
+          huella.push(
+            videoFromPost(post)
+              ? "veredicto: el video real llego con la llave de su pagina duena"
+              : "veredicto: ni con la llave de su pagina duena llego el archivo — solo la portada",
+          );
+          return { post: toResult(post, duena.name), huella: huella.join(" · ") };
+        }
       }
-      return { post: toResult(sinVideo, ownerPage?.name ?? connectedPage.name) };
+      huella.push("veredicto: solo llego la portada, sin archivo de video");
+      return { post: toResult(sinVideo, ownerPage?.name ?? connectedPage.name), huella: huella.join(" · ") };
     }
   }
 
@@ -254,9 +288,10 @@ async function fetchFromGraphApi(
   const postsRes = await fetch(
     `https://graph.facebook.com/v21.0/${listPage.id}/published_posts?fields=${POST_FIELDS}&limit=25&access_token=${encodeURIComponent(listPage.access_token)}`,
   );
+  huella.push(`el post no se leyo directo: se busco en los 25 recientes de ${listPage.name}`);
   const postsJson = (await postsRes.json()) as { data?: GraphPost[]; error?: { message?: string } };
   if (postsJson.error) {
-    return { diag: `Meta no dejó leer los posts de ${listPage.name}: ${postsJson.error.message ?? "sin acceso"}.` };
+    return { diag: `Meta no dejó leer los posts de ${listPage.name}: ${postsJson.error.message ?? "sin acceso"}.`, huella: huella.join(" · ") };
   }
   const posts = postsJson.data ?? [];
   const hint = hintCaption?.slice(0, 40).toLowerCase();
@@ -265,11 +300,14 @@ async function fetchFromGraphApi(
     posts.find((p) => hint && p.message?.toLowerCase().includes(hint));
 
   if (!match) {
+    huella.push("tampoco aparecio entre los 25 recientes");
     return {
       diag: `El post del link no está entre los 25 recientes de ${listPage.name}. Si es de otra página tuya, conecta esa página o usa su link directo (Compartir → Copiar enlace).`,
+      huella: huella.join(" · "),
     };
   }
-  return { post: toResult(match, listPage.name) };
+  huella.push(`encontrado entre los recientes — archivo de video ${videoFromPost(match) ? "SI llego" : "NO llego"}`);
+  return { post: toResult(match, listPage.name), huella: huella.join(" · ") };
 }
 
 export const fetchFacebookPostContent = createServerFn({ method: "POST" })
@@ -293,6 +331,7 @@ export const fetchFacebookPostContent = createServerFn({ method: "POST" })
 
     // Camino real: sesión → token verdadero (la misma fuente del publicador)
     let diag: string | undefined;
+    let huella: string | undefined;
     if (data.token) {
       const session = await verifySessionToken(data.token);
       if (!session) {
@@ -334,9 +373,11 @@ export const fetchFacebookPostContent = createServerFn({ method: "POST" })
                 videoUrl: finalVideoUrl,
                 title: outcome.post.title,
                 pageName: outcome.post.pageName,
+                huella: outcome.huella,
               };
             }
             diag = outcome.diag;
+            huella = outcome.huella;
           } catch {
             diag = "Meta no respondió al leer el post. Intenta de nuevo en un momento.";
           }
@@ -399,6 +440,7 @@ export const fetchFacebookPostContent = createServerFn({ method: "POST" })
         title: scraped.title,
         pageName: slugFromUrl ?? data.pageName,
         diag,
+        huella,
       };
     }
 
@@ -409,5 +451,6 @@ export const fetchFacebookPostContent = createServerFn({ method: "POST" })
         "No encontramos el post en tu página conectada. Verifica que el link sea de tu Fan Page.",
       finalUrl,
       diag,
+      huella,
     };
   });

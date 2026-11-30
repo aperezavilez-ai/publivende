@@ -59,6 +59,10 @@ export interface SourceMetadata {
   fetchWarning?: string;
   pageName?: string;
   importSource?: "graph_api" | "og_scrape" | "manual";
+  /** [DIAGNOSTICO — 2026-11-30] Huella de la lectura por Graph:
+   * que token leyo el post, quien es el autor y si el archivo de
+   * video llego. Se muestra bajo la vista previa. */
+  importDiag?: string;
 }
 
 function normalizeUrl(url: string): string {
@@ -121,6 +125,7 @@ export async function fetchMetadataFromLink(
   });
 
   let graphDiag: string | undefined;
+  let graphHuella: string | undefined;
 
   // Facebook con cuenta conectada → Graph API (mock listo para producción)
   if (
@@ -140,6 +145,7 @@ export async function fetchMetadataFromLink(
           accessToken: options.facebookToken,
         },
       });
+      graphHuella = (graph as { huella?: string }).huella;
 
       if (graph.ok && graph.videoUrl) {
         return {
@@ -155,6 +161,7 @@ export async function fetchMetadataFromLink(
           title: graph.title,
           linkDescription: graph.caption,
           importSource: "graph_api",
+          importDiag: (graph as { huella?: string }).huella,
         };
       }
 
@@ -175,6 +182,7 @@ export async function fetchMetadataFromLink(
           title: graph.title,
           linkDescription: graph.caption,
           importSource: "graph_api",
+          importDiag: (graph as { huella?: string }).huella,
         };
       }
 
@@ -193,10 +201,12 @@ export async function fetchMetadataFromLink(
           title: graph.title,
           linkDescription: graph.caption,
           importSource: "graph_api",
+          importDiag: (graph as { huella?: string }).huella,
         };
       }
       if (!graph.ok) {
         graphDiag = (graph as { diag?: string; error?: string }).diag ?? graph.error;
+        graphHuella = (graph as { huella?: string }).huella;
       }
     } catch {
       /* fallback a OG */
@@ -298,6 +308,7 @@ export async function fetchMetadataFromLink(
       title: platform === "youtube" ? (previewTitle ?? caption).slice(0, 70) : previewTitle,
       linkDescription: previewDescription,
       importSource: "og_scrape",
+      importDiag: graphHuella,
     };
   } catch {
     if (platform === "facebook") {

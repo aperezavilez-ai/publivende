@@ -336,6 +336,11 @@ export const publishNowFn = createServerFn({ method: "POST" })
       return {
         ok: true as const,
         postId: postId ?? null,
+        // [DIAGNOSTICO — 2026-11-30] Como ve el SERVIDOR la llave de
+        // TikTok: si no empieza con «sb», el publicador pide publico
+        // y TikTok rechaza a las apps sin revision. Se declara en el
+        // veredicto en vez de adivinarlo desde el error generico.
+        tiktokSandbox: (process.env.TIKTOK_CLIENT_KEY ?? "").startsWith("sb"),
         redes: prep.redes,
         superficies: res.surfaces.map((s) => ({
           red: s.red,
