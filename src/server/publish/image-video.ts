@@ -1,39 +1,81 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { access, chmod, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { hostPublicBuffer, publicBufferUrl } from "./host-media";
 
 const require = createRequire(import.meta.url);
 let ffmpegPathCache: string | null | undefined;
+let provisionPromise: Promise<string> | null = null;
+
+/** El MISMO binario oficial que instala el paquete (md5 verificado). */
+const FFMPEG_GZ_URL =
+  "https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-x64.gz";
 
 /**
- * El binario se resuelve TARDE y dentro de un try: si el
- * entorno no lo trae, la conversion falla con su causa solo
- * en TikTok/YouTube y el resto del sistema ni se entera.
- * Jamas debe tumbar el arranque del servidor: el require en
- * el arranque dejo todo el sitio en 500 el 2026-11-29.
+ * El binario se resuelve TARDE y solo al convertir: jamas en
+ * el arranque del servidor (un require al importar dejo todo
+ * el sitio en 500 el 2026-11-29). Escalera de resolucion:
+ * 1) el binario del paquete, si el entorno lo incluyo y existe;
+ * 2) aprovisionamiento: Vercel NO incluye el binario en el
+ *    paquete de funciones (medido el 2026-11-29: la conversion
+ *    fallo con «no disponible» en TikTok y YouTube), asi que se
+ *    descarga el binario oficial a /tmp, una vez por instancia.
+ * Si todo falla, la conversion muere con su causa declarada
+ * solo en TikTok/YouTube; el resto del sistema ni se entera.
  */
-function rutaFfmpeg(): string {
+async function rutaFfmpeg(): Promise<string> {
   if (ffmpegPathCache === undefined) {
     try {
       ffmpegPathCache = require("ffmpeg-static") as string | null;
     } catch {
       ffmpegPathCache = null;
     }
+    if (ffmpegPathCache) {
+      try {
+        await access(ffmpegPathCache, constants.X_OK);
+      } catch {
+        ffmpegPathCache = null;
+      }
+    }
   }
-  if (!ffmpegPathCache) {
-    throw new Error("El convertidor de video no esta disponible en este servidor.");
-  }
-  return ffmpegPathCache;
+  if (ffmpegPathCache) return ffmpegPathCache;
+  if (!provisionPromise) provisionPromise = provisionarFfmpeg();
+  return provisionPromise;
 }
 
-function runFfmpeg(args: string[], timeoutMs: number): Promise<void> {
+async function provisionarFfmpeg(): Promise<string> {
+  const destino = join(tmpdir(), "publivende-ffmpeg");
+  try {
+    await access(destino, constants.X_OK);
+    return destino;
+  } catch {
+    /* aun no esta en esta instancia: se descarga */
+  }
+  const res = await fetch(FFMPEG_GZ_URL);
+  if (!res.ok) {
+    throw new Error(`No se pudo descargar el convertidor de video (${res.status}).`);
+  }
+  const bin = gunzipSync(Buffer.from(await res.arrayBuffer()));
+  if (bin.length < 10_000_000) {
+    throw new Error("El convertidor de video llego incompleto.");
+  }
+  const temporal = `${destino}.tmp`;
+  await writeFile(temporal, bin);
+  await chmod(temporal, 0o755);
+  await rename(temporal, destino);
+  return destino;
+}
+
+async function runFfmpeg(args: string[], timeoutMs: number): Promise<void> {
+  const bin = await rutaFfmpeg();
   return new Promise((resolve, reject) => {
     execFile(
-      rutaFfmpeg(),
+      bin,
       args,
       { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
       (err, _stdout, stderr) => {
@@ -67,9 +109,10 @@ export async function videoDesdeImagen(userId: string, imageUrl: string): Promis
   const cached = await publicBufferUrl(userId, fileId, "video/mp4");
   if (cached) return cached;
 
-  // Resolucion temprana: si el binario no existe en este
-  // entorno, se falla ANTES de descargar nada, con la causa.
-  rutaFfmpeg();
+  // Resolucion temprana: si el convertidor no se puede
+  // obtener en este entorno, se falla ANTES de descargar
+  // la imagen, con la causa declarada.
+  await rutaFfmpeg();
 
   const res = await fetch(imageUrl);
   if (!res.ok) throw new Error(`No se pudo descargar la imagen para el video (${res.status}).`);
