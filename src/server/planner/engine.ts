@@ -6,7 +6,7 @@ import { listHubChannels, listOfficialOAuthChannels } from "@/server/red/channel
 import { publishForUser } from "@/server/publish/service";
 import { classifyNicheOpenAI, generateDifusionPostOpenAI, generateHubPostOpenAI, generatePostImageOpenAI } from "@/server/ai/openai";
 import { ensurePublicMediaUrl, stageDataUrlMedia } from "@/server/publish/host-media";
-import { redAcceptsMedia } from "@/lib/red/limits";
+import { redLlegaConMotor } from "@/lib/red/limits";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
 import { inferNichoFromText, NICHO_CATALOG, type NichoKey } from "@/services/import/inferNiche";
 import type { Red, ScheduleMeta } from "@/lib/mock/types";
@@ -613,7 +613,10 @@ function redesForMedia(
   mediaTipo: "imagen" | "video" | "texto",
   channels: PlannerChannel[],
 ): Red[] {
-  return channels.filter((c) => redAcceptsMedia(c.red, mediaTipo)).map((c) => c.red);
+  // [MOTOR COMPLETO — 2026-11-29] El plan promete lo que el motor
+  // si entrega: con imagen, la compartida llega a las cuatro
+  // redes (TikTok y YouTube con el video generado de la imagen).
+  return channels.filter((c) => redLlegaConMotor(c.red, mediaTipo)).map((c) => c.red);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1027,12 +1030,12 @@ export async function buildWeek(opts: {
 
   let nota: string | undefined;
   if (imagenGenerada) {
-    nota = "Generé la imagen de esta semana con IA (enfoque de marca): sale en Facebook e Instagram. Con video entra también a TikTok y YouTube.";
+    nota = "Generé la imagen de esta semana con IA (enfoque de marca): sale en las cuatro redes — Facebook e Instagram con la imagen, y TikTok y YouTube con el video que genero de esa misma imagen.";
   } else if (mediaTipo === "texto") {
     nota =
-      "Sin imagen ni video, esta semana sale solo en Facebook. Adjunta tu imagen con el clip del chat y la agrego a Instagram; con video entra también a TikTok y YouTube.";
+      "Sin imagen ni video, esta semana sale solo en Facebook. Adjunta tu imagen con el clip del chat y sale en las cuatro redes: en TikTok y YouTube como el video que genero de tu imagen.";
   } else if (mediaTipo === "imagen") {
-    nota = "Con imagen sale en Facebook e Instagram. Si tienes el video, entra también a TikTok y YouTube.";
+    nota = "Con imagen sale en las cuatro redes: Facebook e Instagram con tu imagen, y TikTok y YouTube con el video que genero de esa misma imagen.";
   }
   if (!slots.length) {
     nota = "Esta semana ya no tiene días disponibles por delante; mueve el contenido a la siguiente semana.";

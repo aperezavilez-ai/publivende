@@ -153,3 +153,34 @@ export async function stageDataUrlMedia(userId: string, dataUrl: string): Promis
   if (!parsed) return null;
   return storeBuffer(userId, parsed.buffer, parsed.mime, resolveAppBaseUrl());
 }
+
+/**
+ * [MOTOR COMPLETO — 2026-11-29] Hospeda un buffer con nombre
+ * determinista (el llamador elige el fileId, p. ej. un hash): la
+ * misma pieza no se sube dos veces. Devuelve la URL publica.
+ */
+export async function hostPublicBuffer(
+  userId: string,
+  fileId: string,
+  buffer: Buffer,
+  mime: string,
+): Promise<string | null> {
+  return uploadToSupabaseStorage(userId, buffer, mime, fileId);
+}
+
+/** URL publica de un buffer determinista YA hospedado, o null si no existe. */
+export async function publicBufferUrl(
+  userId: string,
+  fileId: string,
+  mime: string,
+): Promise<string | null> {
+  const supabaseUrl = process.env.SUPABASE_URL || "https://ckimjzfajaihaeqfgtoj.supabase.co";
+  const ext = getMimeExtension(mime);
+  const url = `${supabaseUrl}/storage/v1/object/public/${STORAGE_BUCKET}/${userId}/${fileId}.${ext}`;
+  try {
+    const r = await fetch(url, { method: "HEAD" });
+    return r.ok ? url : null;
+  } catch {
+    return null;
+  }
+}

@@ -30,6 +30,19 @@ export function redAcceptsMedia(red: Red, mediaType: "imagen" | "video" | "texto
   return mediaType === "video";
 }
 
+/**
+ * [MOTOR COMPLETO — 2026-11-29] A qué redes LLEGA la compartida
+ * con el motor de Publivende: Facebook e Instagram reciben la
+ * imagen tal cual, y TikTok y YouTube — que solo aceptan video —
+ * reciben el video que el motor genera desde esa misma imagen.
+ * Sin imagen (texto), solo Facebook acepta la publicación.
+ */
+export function redLlegaConMotor(red: Red, mediaType: "imagen" | "video" | "texto"): boolean {
+  if (red === "facebook") return true;
+  if (red === "instagram") return mediaType !== "texto";
+  return mediaType !== "texto";
+}
+
 export function normalizeNicho(value: string): string {
   return value
     .toLowerCase()

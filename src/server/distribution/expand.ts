@@ -5,6 +5,7 @@ import { getDb, schema } from "@/server/db";
 import { getFreshOAuthAccount } from "@/server/auth/token-refresh";
 import { publishToNetworkMulti } from "@/server/publish/networks";
 import { ensurePublicMediaUrl } from "@/server/publish/host-media";
+import { videoDesdeImagen } from "@/server/publish/image-video";
 import { listHubChannels, getFreshHubToken, listOfficialOAuthChannels } from "@/server/red/channels";
 import type { NichoKey } from "@/services/import/inferNiche";
 
@@ -63,9 +64,54 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
   const surfaces: PublishSurfaceResult[] = [];
   const hubChannels = await listHubChannels().catch(() => []);
 
+  // [MOTOR COMPLETO — 2026-11-29] TikTok y YouTube solo aceptan
+  // archivo de video: si la fuente es una imagen, el motor genera
+  // el video desde esa imagen UNA vez y esas redes lo reciben
+  // ajustado a su formato; Facebook e Instagram reciben la
+  // imagen tal cual. Si la generacion falla, esas dos redes
+  // reportan su error real y las demas publican igual.
+  const necesitaVideoDeImagen =
+    input.mediaType === "imagen" && input.redes.some((r) => r === "tiktok" || r === "youtube");
+  let videoDeImagen: string | null = null;
+  let errorVideoDeImagen: string | null = null;
+  if (necesitaVideoDeImagen) {
+    try {
+      videoDeImagen = await videoDesdeImagen(input.userId, publicMedia || input.mediaUrl);
+    } catch (e) {
+      errorVideoDeImagen =
+        e instanceof Error ? e.message : "No se pudo generar el video desde la imagen.";
+    }
+  }
+  const mediaDeRed = (red: Red): { mediaUrl: string; mediaType: "imagen" | "video" } =>
+    (red === "tiktok" || red === "youtube") && input.mediaType === "imagen"
+      ? { mediaUrl: videoDeImagen ?? "", mediaType: "video" }
+      : {
+          mediaUrl: publicMedia || input.mediaUrl,
+          mediaType: input.mediaType === "video" ? "video" : "imagen",
+        };
+
   // 1. Distribución en Redes Seleccionadas (Canales Oficiales PubliVende + Sincronización Personal)
   for (const red of input.redes) {
     let redPublished = false;
+    const md = mediaDeRed(red);
+
+    // [MOTOR COMPLETO] Sin video generado no hay nada que mandar
+    // a TikTok/YouTube: su fallo queda registrado con la causa.
+    if ((red === "tiktok" || red === "youtube") && input.mediaType === "imagen" && !videoDeImagen) {
+      const err = errorVideoDeImagen ?? "No se pudo generar el video desde la imagen.";
+      surfaces.push({ red, surface: "video", ok: false, error: err, channel_name: "Red PubliVende" });
+      await recordDistribution(
+        input.userId,
+        input.postId,
+        `motor:${red}:video`,
+        "Red PubliVende",
+        undefined,
+        undefined,
+        "failed",
+        err,
+      );
+      continue;
+    }
 
     // A. Canal Oficial PubliVende (Red Principal de Difusión)
     const hub = hubChannels.find((c) => c.red === red && c.activo && c.estadoConexion === "conectada");
@@ -78,8 +124,8 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
           accessToken: hubToken,
           pageId: hub.externalAccountId,
           copy,
-          mediaUrl: publicMedia || input.mediaUrl,
-          mediaType: input.mediaType === "video" ? "video" : "imagen",
+          mediaUrl: md.mediaUrl,
+          mediaType: md.mediaType,
           linkUrl: input.linkUrl,
           trackingSlug: input.trackingSlug,
           appUrl,
@@ -121,8 +167,8 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
             accessToken: acc.accessToken,
             pageId: acc.externalAccountId ?? undefined,
             copy,
-            mediaUrl: publicMedia || input.mediaUrl,
-            mediaType: input.mediaType === "video" ? "video" : "imagen",
+            mediaUrl: md.mediaUrl,
+            mediaType: md.mediaType,
             linkUrl: input.linkUrl,
             trackingSlug: input.trackingSlug,
             appUrl,
