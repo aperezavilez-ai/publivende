@@ -10,6 +10,7 @@ import { redLlegaConMotor } from "@/lib/red/limits";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
 import { inferNichoFromText, NICHO_CATALOG, type NichoKey } from "@/services/import/inferNiche";
 import type { Red, ScheduleMeta } from "@/lib/mock/types";
+import type { AprendizajeContenido } from "@/server/brain/aprendizaje-contenido";
 
 /**
  * [PLAN IA — 2026-11-29] La pantalla de chat donde el usuario arma su plan
@@ -100,6 +101,9 @@ export interface PlanPropuesta {
   origenHorario: "historial" | "plantilla" | "tuyo";
   redesElegidas?: Red[];
   nivel: NivelAlcance;
+  /** [BUCLE QUE APRENDE — 2026-11-30] Resumen del aprendizaje de
+   * contenido medido de la cuenta, para declararlo en el plan. */
+  aprendizajeContenido?: string | null;
 }
 
 export function emptyDraft(): PlanDraft {
@@ -791,6 +795,8 @@ async function buildCopy(opts: {
   negocio?: string;
   redPrincipal: Red;
   casa: boolean;
+  /** [BUCLE QUE APRENDE] Evidencia medida de la cuenta, al redactor. */
+  aprendizajeBloque?: string | null;
 }): Promise<{ copy: string; fuente: "ia" | "reglas" }> {
   const { fuente, nicho, fecha, indice, cuenta, redPrincipal, casa } = opts;
   const pilar = pillarForIndex(indice);
@@ -819,6 +825,7 @@ async function buildCopy(opts: {
               red: redPrincipal,
               pilar,
               indice,
+              aprendizaje: opts.aprendizajeBloque ?? undefined,
             })
           : await generateHubPostOpenAI({
               cuenta,
@@ -965,6 +972,7 @@ export async function buildWeek(opts: {
   nichoDefecto: NichoKey;
   channels: PlannerChannel[];
   aprendizaje: Aprendizaje;
+  aprendizajeContenido?: AprendizajeContenido | null;
   casa: boolean;
   userId?: string;
   instanteUnico?: Date;
@@ -1026,6 +1034,7 @@ export async function buildWeek(opts: {
       negocio: opts.negocio,
       redPrincipal: redes[0] ?? "facebook",
       casa,
+      aprendizajeBloque: opts.aprendizajeContenido?.bloque ?? null,
     });
     slots.push({ fecha: instants[i].toISOString(), copy: built.copy, redes, fuente: built.fuente });
   }
@@ -1114,6 +1123,7 @@ export async function preparePublishNow(opts: {
   /** El texto que Luis YA aprobo en el plan de accion: sale ese,
    * no uno regenerado. */
   copyPrevio?: string;
+  aprendizajeContenido?: AprendizajeContenido | null;
 }): Promise<{
   copy: string;
   redes: Red[];
@@ -1159,6 +1169,7 @@ export async function preparePublishNow(opts: {
     negocio: opts.user.nombreNegocio || undefined,
     redPrincipal: redes[0] ?? "facebook",
     casa,
+    aprendizajeBloque: opts.aprendizajeContenido?.bloque ?? null,
   });
   const ranges = weekRanges(now, tzOffsetMin);
   const idx = ranges.findIndex((r) => now >= r.inicio && now <= r.fin);
@@ -1245,9 +1256,15 @@ export function planTexto(p: PlanPropuesta, tzOffsetMin: number, encabezado: str
       : "La Red oficial aun no tiene medicion de seguidores.";
   const redes = (w.slots[0]?.redes ?? []).join(", ") || "ninguna red disponible";
   const accion = p.publicarAhora ? "publicarlo AHORA" : `programarlo en la semana ${p.semana}`;
+  // [BUCLE QUE APRENDE — 2026-11-30] El plan DECLARA lo que la
+  // cuenta ya aprendio de sus publicaciones medidas (si hay datos;
+  // sin datos, no se menciona: no se inventa aprendizaje).
+  const aprendizajeTxt = p.aprendizajeContenido
+    ? `Aprendizaje de tu cuenta: ${p.aprendizajeContenido} `
+    : "";
   return (
     `${encabezado} ${analisis} ` +
-    `Plan: ${accion} — sale ${fechas} en ${redes}, a nivel ${p.nivel}. ${porque} ${alcanceTxt} ` +
+    `Plan: ${accion} — sale ${fechas} en ${redes}, a nivel ${p.nivel}. ${porque} ${aprendizajeTxt}${alcanceTxt} ` +
     `El primer texto dice: «${(w.slots[0]?.copy ?? "").slice(0, 220)}» — los ${w.slots.length} textos completos estan en la tarjeta del plan, abajo. ` +
     (w.nota ? `${w.nota} ` : "") +
     `NADA se ha ${p.publicarAhora ? "publicado" : "programado"} todavia. Di «si» y se ${p.publicarAhora ? "publica" : "programa"} tal cual lo ves; ` +
@@ -1265,6 +1282,7 @@ export async function applyChatMessage(opts: {
   now: Date;
   casa: boolean;
   aprendizaje: Aprendizaje;
+  aprendizajeContenido?: AprendizajeContenido | null;
   channels: PlannerChannel[];
   nichoDefecto: NichoKey;
 }): Promise<{
@@ -1438,6 +1456,7 @@ export async function applyChatMessage(opts: {
         nichoDefecto,
         channels,
         aprendizaje,
+        aprendizajeContenido: opts.aprendizajeContenido,
         casa,
         userId: user.id,
         instanteUnico: new Date(now),
@@ -1452,6 +1471,7 @@ export async function applyChatMessage(opts: {
         hora: wall0.getUTCHours(),
         origenHorario: aprendizaje.aprendido ? "historial" : "plantilla",
         nivel: built.nivel,
+        aprendizajeContenido: opts.aprendizajeContenido?.resumen ?? null,
       };
       draft.propuesta = P;
       return {
@@ -1578,6 +1598,7 @@ export async function applyChatMessage(opts: {
     nichoDefecto,
     channels,
     aprendizaje,
+    aprendizajeContenido: opts.aprendizajeContenido,
     casa,
     userId: user.id,
     instanteUnico:
@@ -1643,6 +1664,7 @@ export async function applyChatMessage(opts: {
     origenHorario: aprendizaje.aprendido ? "historial" : "plantilla",
     redesElegidas: buildArgs.redesElegidas,
     nivel,
+    aprendizajeContenido: opts.aprendizajeContenido?.resumen ?? null,
   };
   draft.propuesta = propuestaNueva;
   let respuestaPlan = planTexto(

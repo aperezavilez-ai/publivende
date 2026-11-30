@@ -8,6 +8,7 @@ import { verifySessionToken } from "@/server/auth/crypto";
 import { findUserById } from "@/server/auth/users";
 import type { DbUser } from "@/server/db/schema";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
+import { getAprendizajeContenido } from "@/server/brain/aprendizaje-contenido";
 import { publishForUser } from "@/server/publish/service";
 import { inferNichoFromText } from "@/services/import/inferNiche";
 import {
@@ -175,9 +176,10 @@ export const planChatFn = createServerFn({ method: "POST" })
     try {
       const user = await requireUser(data.token);
       if (data.casa && !user.isAdmin) throw new Error("El modo casa es solo para administradores");
-      const [channels, aprendizaje] = await Promise.all([
+      const [channels, aprendizaje, aprendizajeContenido] = await Promise.all([
         getPlannerChannels(),
         bestSchedule(user.id, data.tzOffsetMin),
+        getAprendizajeContenido(user.id),
       ]);
       let mediaUrl: string | undefined;
       if (data.mediaDataUrl) {
@@ -193,6 +195,7 @@ export const planChatFn = createServerFn({ method: "POST" })
         now: new Date(),
         casa: data.casa,
         aprendizaje,
+        aprendizajeContenido,
         channels,
         nichoDefecto: nichoDefectoDe(user),
       });
@@ -300,6 +303,7 @@ export const publishNowFn = createServerFn({ method: "POST" })
         now: new Date(),
         nichoDefecto: nichoDefectoDe(user),
         copyPrevio: data.copyAprobado,
+        aprendizajeContenido: await getAprendizajeContenido(user.id),
       });
       const res = await publishForUser({
         userId: user.id,

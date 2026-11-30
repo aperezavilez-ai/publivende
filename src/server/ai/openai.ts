@@ -400,6 +400,10 @@ export async function generateDifusionPostOpenAI(input: {
   red: string;
   pilar: string;
   indice?: number;
+  /** [BUCLE QUE APRENDE — 2026-11-30] Evidencia medida de la
+   * cuenta: que gancho ya rindio ahi. Se imita el estilo, jamas
+   * se copia el texto ni se citan las cifras. */
+  aprendizaje?: string;
 }): Promise<string> {
   const ai = getClient();
   const res = await ai.chat.completions.create({
@@ -426,7 +430,8 @@ Responde SOLO con el texto de la publicación.`,
           `Contenido a difundir — negocio/página: «${input.negocio}».` +
           (input.titulo ? ` Título del contenido: «${input.titulo.slice(0, 200)}».` : "") +
           (input.mediaTipo ? ` Medio: ${input.mediaTipo}.` : "") +
-          ` Texto base del cliente: «${input.textoBase.slice(0, 500)}». Enfoque de este post: ${input.pilar}. Es el post número ${(input.indice ?? 0) + 1} de la semana: gancho y redacción distintos a los de los demás posts de la misma publicación.`,
+          ` Texto base del cliente: «${input.textoBase.slice(0, 500)}». Enfoque de este post: ${input.pilar}. Es el post número ${(input.indice ?? 0) + 1} de la semana: gancho y redacción distintos a los de los demás posts de la misma publicación.` +
+          (input.aprendizaje ? ` ${input.aprendizaje}` : ""),
       },
     ],
   });
