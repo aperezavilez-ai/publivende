@@ -5,6 +5,7 @@ import { findUserById } from "@/server/auth/users";
 import { ensurePublicMediaUrl } from "@/server/publish/host-media";
 import { expandDistribution } from "@/server/distribution/expand";
 import { broadcastWhatsAppMessages, userHasWhatsAppSending } from "@/server/whatsapp/cloud-api";
+import { enviarConfirmacionDifusion, type ConfirmacionResult } from "@/server/whatsapp/confirmacion";
 import { buildBroadcastMessage } from "@/lib/whatsapp-post";
 import type { Red, Post, PublishSurfaceResult } from "@/lib/mock/types";
 import type { ScheduleMeta } from "@/lib/mock/types";
@@ -69,6 +70,9 @@ export interface PublishForUserResult {
   surfaces: PublishSurfaceResult[];
   errors: string[];
   waSent: number;
+  /** Confirmacion al propio cliente por WhatsApp (distinta del
+   * broadcast a sus contactos): salio o no, y por que. */
+  confirmacion?: ConfirmacionResult;
   error?: string;
 }
 
@@ -182,6 +186,19 @@ export async function publishForUser(input: PublishForUserInput): Promise<Publis
 
   const publishedCount = Object.keys(externalIds).length;
 
+  // [CONFIRMACION AL CLIENTE — 2026-11-30] Si algo salio en vivo,
+  // PubliVende le avisa al propio cliente a SU WhatsApp (el celular
+  // de su registro) con los enlaces de lo publicado. Nunca tumba
+  // la publicacion: el resultado viaja declarado en el resultado.
+  let confirmacion: ConfirmacionResult | undefined;
+  if (!input.post.programar && publishedCount > 0) {
+    confirmacion = await enviarConfirmacionDifusion({
+      userId: input.userId,
+      externalIds,
+      linkOriginal: input.post.source_url,
+    });
+  }
+
   let waSent = 0;
   if (input.notifyWhatsApp && !input.post.programar && (await userHasWhatsAppSending(input.userId))) {
     const profile = await findUserById(input.userId);
@@ -226,6 +243,7 @@ export async function publishForUser(input: PublishForUserInput): Promise<Publis
     surfaces,
     errors,
     waSent,
+    confirmacion,
     error:
       !input.post.programar && publishedCount === 0
         ? errors.join(" · ") ||

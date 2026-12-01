@@ -285,6 +285,11 @@ function CabinaDifusion() {
             ? ` Ojo: ${notasPrivado.map((s) => s.red).join(", ")} salió como PRIVADO porque la app sigue en Sandbox; será público cuando TikTok apruebe Producción.`
             : "") +
           (notasAviso.length ? ` Ojo: ${notasAviso.map((s) => s.aviso).join(" ")}` : "") +
+          (res.confirmacion?.ok
+            ? " Te mandamos la confirmación por WhatsApp con los enlaces de tu publicación."
+            : res.confirmacion
+              ? ` La confirmación por WhatsApp no salió: ${res.confirmacion.error}.`
+              : "") +
           " Quedó registrado abajo, en tu mes."
         : `¡Listo! Ya salió en vivo en ${res.redes.join(", ")} por las cuentas oficiales de PubliVende. Quedó registrado abajo, en tu mes.`;
       setMensajes((m) => [...m, { rol: "ia", texto: textoRes }]);

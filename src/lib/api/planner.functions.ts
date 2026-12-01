@@ -345,6 +345,7 @@ export const publishNowFn = createServerFn({ method: "POST" })
         // y TikTok rechaza a las apps sin revision. Se declara en el
         // veredicto en vez de adivinarlo desde el error generico.
         tiktokSandbox: (process.env.TIKTOK_CLIENT_KEY ?? "").startsWith("sb"),
+        confirmacion: res.confirmacion ?? null,
         redes: prep.redes,
         superficies: res.surfaces.map((s) => ({
           red: s.red,
