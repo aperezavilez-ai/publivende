@@ -91,7 +91,24 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
         };
 
   // 1. Distribución en Redes Seleccionadas (Canales Oficiales PubliVende + Sincronización Personal)
-  for (const red of input.redes) {
+  // [PUBLICACION EN PARALELO — 2026-12-01] Las redes son
+  // independientes (cuentas y APIs distintas): se publican A LA VEZ
+  // y el total pasa a ser la red mas lenta, no la suma de todas
+  // (medido en vivo: ~2 min en fila para un link con imagen).
+  // Cada red junta SUS superficies y el resultado se reensambla por
+  // indice, en el mismo orden de siempre. La logica interna de cada
+  // red no cambia: canal oficial del hub primero, cuenta oficial
+  // OAuth si no hay hub, y cada resultado se registra al momento.
+  let oficialesCache: Awaited<ReturnType<typeof listOfficialOAuthChannels>> | null = null;
+  const oficialesDeLaRed = async () => {
+    if (!oficialesCache) {
+      oficialesCache = await listOfficialOAuthChannels().catch(() => []);
+    }
+    return oficialesCache;
+  };
+
+  const publicarRed = async (red: Red): Promise<PublishSurfaceResult[]> => {
+    const mias: PublishSurfaceResult[] = [];
     let redPublished = false;
     const md = mediaDeRed(red);
 
@@ -99,7 +116,7 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
     // a TikTok/YouTube: su fallo queda registrado con la causa.
     if ((red === "tiktok" || red === "youtube") && input.mediaType === "imagen" && !videoDeImagen) {
       const err = errorVideoDeImagen ?? "No se pudo generar el video desde la imagen.";
-      surfaces.push({ red, surface: "video", ok: false, error: err, channel_name: "Red PubliVende" });
+      mias.push({ red, surface: "video", ok: false, error: err, channel_name: "Red PubliVende" });
       await recordDistribution(
         input.userId,
         input.postId,
@@ -110,7 +127,7 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
         "failed",
         err,
       );
-      continue;
+      return mias;
     }
 
     // A. Canal Oficial PubliVende (Red Principal de Difusión)
@@ -141,7 +158,7 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
               ? `${s.channel_name} · Red PubliVende (${hub.nombre})`
               : `Red PubliVende (${hub.nombre})`,
           };
-          surfaces.push(surfaceResult);
+          mias.push(surfaceResult);
           await recordDistribution(
             input.userId,
             input.postId,
@@ -175,7 +192,7 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
     // oficial OAuth del administrador ES la superficie oficial (la
     // misma que Conectar redes muestra conectada).
     if (!hub) {
-      const oficiales = await listOfficialOAuthChannels().catch(() => []);
+      const oficiales = await oficialesDeLaRed();
       const off = oficiales.find((o) => o.red === red);
       if (off) {
         const acc = await getFreshOAuthAccount(off.userId, red);
@@ -193,7 +210,7 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
             appUrl,
           });
           for (const s of offResults) {
-            surfaces.push({
+            mias.push({
               ...s,
               channel_name: s.channel_name
                 ? `${s.channel_name} · Red PubliVende (${acc.nombreCuenta})`
@@ -234,8 +251,12 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
     // personal contra una pagina y Meta lo rechazaba por permisos,
     // ensuciando el veredicto aunque la oficial saliera bien. Orden de
     // Luis: el cliente NUNCA conecta sus cuentas.
-  }
+    void redPublished;
+    return mias;
+  };
 
+  const porRed = await Promise.all(input.redes.map((red) => publicarRed(red)));
+  for (const lista of porRed) surfaces.push(...lista);
   // 2. canalesDistribucion es solo la ETIQUETA del plan (qué redes eligió el
   // usuario); NO es una publicación. Ninguna superficie se marca publicada
   // sin una llamada real a la red con external_id devuelto por la red.

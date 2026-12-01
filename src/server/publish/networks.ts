@@ -107,15 +107,18 @@ export async function waitForTikTokPublish(
       });
       const json = (await res.json()) as {
         data?: { status?: string; fail_reason?: string };
-        error?: { message?: string };
+        error?: { code?: string; message?: string };
       };
       lastStatus = json.data?.status ?? lastStatus;
       if (json.data?.status === "PUBLISH_COMPLETE") return { ok: true, status: json.data.status };
       if (json.data?.status === "FAILED") {
+        // [TIKTOK CODIGO — 2026-12-01] Si TikTok mata el post al
+        // procesarlo, su fail_reason y su codigo quedan en el error.
+        const codigo = json.error?.code ? ` [codigo TikTok: ${json.error.code}]` : "";
         return {
           ok: false,
           status: json.data.status,
-          error: json.data.fail_reason ?? json.error?.message ?? "TikTok reportó FAILED",
+          error: `${json.data.fail_reason ?? json.error?.message ?? "TikTok reportó FAILED"}${codigo}`,
         };
       }
       // PROCESSING_DOWNLOAD / PROCESSING_UPLOAD / SEND_TO_USER_INBOX: seguir esperando.
@@ -412,6 +415,12 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   // Los niveles ofrecidos quedan escritos en el resultado: si la
   // publicacion falla, el error dice que permitia TikTok.
   let nivelesPermitidos: string[] = [];
+  // [TIKTOK CODIGO — 2026-12-01] creator_info tambien dice que
+  // interacciones tiene DESACTIVADAS la cuenta (dueto, stitch,
+  // comentarios): si la cuenta las trae apagadas y el post pide
+  // encenderlas, TikTok rechaza el init. Se leen y se respetan.
+  let cuentaFlags = { duet: false, stitch: false, comment: false };
+  let creatorInfoError = "";
   try {
     const ciRes = await fetch("https://open.tiktokapis.com/v2/post/publish/creator_info/query/", {
       method: "POST",
@@ -421,8 +430,24 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
       },
       body: "{}",
     });
-    const ciJson = (await ciRes.json()) as { data?: { privacy_level_options?: string[] } };
+    const ciJson = (await ciRes.json()) as {
+      data?: {
+        privacy_level_options?: string[];
+        duet_disabled?: boolean;
+        stitch_disabled?: boolean;
+        comment_disabled?: boolean;
+      };
+      error?: { code?: string; message?: string };
+    };
     nivelesPermitidos = ciJson.data?.privacy_level_options ?? [];
+    cuentaFlags = {
+      duet: ciJson.data?.duet_disabled === true,
+      stitch: ciJson.data?.stitch_disabled === true,
+      comment: ciJson.data?.comment_disabled === true,
+    };
+    if (ciJson.error?.code && ciJson.error.code !== "ok") {
+      creatorInfoError = `${ciJson.error.code}: ${ciJson.error.message ?? ""}`.trim();
+    }
   } catch {
     /* sin creator_info se cae al criterio por la llave */
   }
@@ -444,9 +469,11 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
       post_info: {
         title: input.copy.slice(0, 150),
         privacy_level: nivelElegido,
-        disable_duet: false,
-        disable_comment: false,
-        disable_stitch: false,
+        // Lo que la cuenta trae desactivado se publica desactivado:
+        // pedirlo encendido contra su ajuste es un rechazo de TikTok.
+        disable_duet: cuentaFlags.duet,
+        disable_comment: cuentaFlags.comment,
+        disable_stitch: cuentaFlags.stitch,
       },
       source_info: {
         source: "FILE_UPLOAD",
@@ -458,14 +485,22 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   });
   const initJson = (await initRes.json()) as {
     data?: { publish_id?: string; upload_url?: string };
-    error?: { message?: string };
+    error?: { code?: string; message?: string };
   };
   if (!initJson.data?.publish_id || !initJson.data?.upload_url) {
+    // [TIKTOK CODIGO — 2026-12-01] El mensaje generico de TikTok
+    // («Please review our integration guidelines») no dice nada;
+    // su CODIGO de error si (scope, nivel, cuenta, formato). Antes
+    // el codigo se tiraba y cuatro correcciones se hicieron a
+    // ciegas: desde hoy el error guardado lo lleva siempre.
+    const codigo = initJson.error?.code ? ` [codigo TikTok: ${initJson.error.code}]` : "";
+    const flagsTxt = `dueto ${cuentaFlags.duet ? "off" : "on"}, stitch ${cuentaFlags.stitch ? "off" : "on"}, comentarios ${cuentaFlags.comment ? "off" : "on"}`;
+    const ciTxt = creatorInfoError ? `; creator_info fallo: ${creatorInfoError}` : "";
     return {
       red: "tiktok",
       surface: "fyp",
       ok: false,
-      error: `${initJson.error?.message ?? "TikTok init falló"} (TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; se eligió: ${nivelElegido})`,
+      error: `${initJson.error?.message ?? "TikTok init falló"}${codigo} (TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; se eligió: ${nivelElegido}; ajustes de la cuenta: ${flagsTxt}${ciTxt})`,
     };
   }
   for (let i = 0; i < totalChunks; i++) {
