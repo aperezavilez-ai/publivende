@@ -1023,21 +1023,33 @@ export async function buildWeek(opts: {
     : slotInstants(range, now, tzOffsetMin, aprendizaje.dias, aprendizaje.hora);
   const cuentaPrincipal = channels.find((c) => c.red === redes[0])?.nombre ?? "PubliVende";
 
-  const slots: PlanSlot[] = [];
-  for (let i = 0; i < instants.length; i++) {
-    const built = await buildCopy({
-      fuente,
-      nicho,
-      fecha: instants[i],
-      indice: i,
-      cuenta: cuentaPrincipal,
-      negocio: opts.negocio,
-      redPrincipal: redes[0] ?? "facebook",
-      casa,
-      aprendizajeBloque: opts.aprendizajeContenido?.bloque ?? null,
-    });
-    slots.push({ fecha: instants[i].toISOString(), copy: built.copy, redes, fuente: built.fuente });
-  }
+  // [LATENCIA — 2026-12-01] Los copies de los slots son independientes
+  // entre si (misma fuente y nicho; difieren en fecha y pilar): se piden
+  // TODOS a la vez y se reensamblan en orden por indice. Antes iban en
+  // fila con await dentro del for: hasta 3 llamadas a la IA en serie
+  // sumaban minutos al plan (Luis midio 86 s+ en vivo). La salida —
+  // slots, textos y orden — es identica a la de antes.
+  const construidos = await Promise.all(
+    instants.map((fecha, i) =>
+      buildCopy({
+        fuente,
+        nicho,
+        fecha,
+        indice: i,
+        cuenta: cuentaPrincipal,
+        negocio: opts.negocio,
+        redPrincipal: redes[0] ?? "facebook",
+        casa,
+        aprendizajeBloque: opts.aprendizajeContenido?.bloque ?? null,
+      }),
+    ),
+  );
+  const slots: PlanSlot[] = construidos.map((built, i) => ({
+    fecha: instants[i].toISOString(),
+    copy: built.copy,
+    redes,
+    fuente: built.fuente,
+  }));
 
   let nota: string | undefined;
   if (imagenGenerada) {

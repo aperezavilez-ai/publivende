@@ -174,6 +174,14 @@ function CabinaDifusion() {
   const [enviando, setEnviando] = useState(false);
   const [programando, setProgramando] = useState(false);
   const [publicando, setPublicando] = useState(false);
+  // [CANCELAR TURNO — 2026-12-01] Cada turno de la IA lleva un numero;
+  // cancelar lo invalida: la respuesta que llegue tarde se DESCARTA
+  // (no se aplica al plan ni se publica) y el chat se libera al momento,
+  // sin recargar la pagina. El calculo del servidor puede terminar por
+  // su lado; lo que se cancela es la espera y la aplicacion del resultado.
+  // (Luis tuvo que recargar la pagina para cancelar un turno eterno:
+  // este boton es la salida que faltaba.)
+  const turnoRef = useRef(0);
   // [ESPERA HONESTA — 2026-11-30] Nada de porcentajes fingidos:
   // el avance es un indicador vivo (giro + segundos reales) y el
   // estado «listo» cuando el servidor confirma. La barra vieja
@@ -303,12 +311,16 @@ function CabinaDifusion() {
   async function hablarConIa(texto: string, fuenteImportada: PlanFuente | null, mediaDataUrl?: string) {
     const token = getSessionToken();
     if (!token || enviando) return;
+    const miTurno = ++turnoRef.current;
     setMensajes((m) => [...m, { rol: "user", texto }]);
     setEnviando(true);
     try {
       const res = await planChatFn({
         data: { token, mensaje: texto, mediaDataUrl, draft, fuenteImportada, tzOffsetMin, casa },
       });
+      // Turno cancelado mientras esperaba: la respuesta se descarta,
+      // no toca el borrador ni publica nada.
+      if (turnoRef.current !== miTurno) return;
       if (!res.ok) {
         toast.error(res.error);
         setMensajes((m) => [...m, { rol: "ia", texto: `Algo falló: ${res.error}` }]);
@@ -323,8 +335,23 @@ function CabinaDifusion() {
         );
       }
     } finally {
-      setEnviando(false);
+      // Solo apaga el indicador si este turno sigue siendo el vigente:
+      // tras cancelar, el usuario pudo ya mandar otro turno.
+      if (turnoRef.current === miTurno) setEnviando(false);
     }
+  }
+
+  function cancelarTurno() {
+    turnoRef.current++;
+    setEnviando(false);
+    setMensajes((m) => [
+      ...m,
+      {
+        rol: "ia",
+        texto:
+          "Cancelaste este turno: dejé de esperar la respuesta. Si el servidor la termina, se descarta y no se aplica a tu plan. Pídeme de nuevo cuando quieras.",
+      },
+    ]);
   }
 
   async function enviar() {
@@ -669,6 +696,15 @@ function CabinaDifusion() {
                   {publicando ? "Publicando en las cuentas oficiales…" : "Estoy armando eso…"}
                   {esperaSeg > 0 ? ` (${esperaSeg}s)` : ""}
                 </span>
+                {enviando && !publicando && (
+                  <button
+                    type="button"
+                    onClick={cancelarTurno}
+                    className="ml-1 shrink-0 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                  >
+                    Cancelar
+                  </button>
+                )}
               </div>
             </div>
           )}
