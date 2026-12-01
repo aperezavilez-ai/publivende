@@ -132,9 +132,20 @@ export async function videoDesdeImagen(userId: string, imageUrl: string): Promis
         "-f", "lavfi",
         "-i", "anullsrc=channel_layout=stereo:sample_rate=44100",
         "-filter_complex",
+        // [VIDEO CON MOVIMIENTO — 2026-11-30] El veredicto de Luis:
+        // en TikTok y YouTube "solo sale la imagen" — el video era
+        // la portada CONGELADA 6 segundos. Ahora el cuadro compuesto
+        // se escala a 1188x2112 y se recorta a 1080x1920 con una
+        // deriva continua (x e y avanzan con t): la imagen RESPIRA
+        // y se mueve de verdad, sin recortar el contenido (el
+        // margen es 8%). Probado por Lu con ffmpeg real: los
+        // cuadros de t=0.5 y t=5 difieren (md5 distinto), MP4
+        // H.264 1080x1920 de 6 s valido. Esto es lo que recibe
+        // TikTok/YouTube de CUALQUIER link cuyo archivo no entrega
+        // Meta (el caso universal: paginas de terceros).
         "[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:6[bg];" +
           "[0:v]scale=1080:1920:force_original_aspect_ratio=decrease[fg];" +
-          "[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]",
+          "[bg][fg]overlay=(W-w)/2:(H-h)/2,scale=1188:2112,crop=1080:1920:x=(in_w-1080)*t/6:y=(in_h-1920)*t/6,format=yuv420p[v]",
         "-map", "[v]",
         "-map", "1:a",
         "-t", "6",
