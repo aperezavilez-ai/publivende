@@ -459,6 +459,7 @@ function CabinaDifusion() {
     setInput("");
     setAdjunto(null);
     let fuenteImportada: PlanFuente | null = null;
+    let avisoImportacion: string | null = null;
     const urlMatch = texto.match(/https?:\/\/[^\s)]+/i);
     if (urlMatch) {
       try {
@@ -473,10 +474,20 @@ function CabinaDifusion() {
         setFuenteActual(meta);
         fuenteImportada = fuenteDesdeMeta(meta);
       } catch {
+        // [LINK UNIVERSAL — 2026-12-01] El fallo de importacion se
+        // DECLARA: antes este catch sustituia en silencio una fuente
+        // vacia y el plan salia amputado (sin imagen ni texto) sin
+        // que nadie supiera que el link nunca se leyo.
         fuenteImportada = { tipo: "link", url: urlMatch[0], mediaTipo: "texto" };
+        avisoImportacion =
+          "Ojo: no pude leer el contenido de ese link (puede ser privado o la pagina no lo expone), asi que arme el plan solo con la direccion, sin su imagen ni su texto. Si me pegas el texto o me adjuntas la imagen con el clip, sale completo en las cuatro redes.";
       }
     }
     await hablarConIa(texto || "Te adjunto una imagen para esta publicación", fuenteImportada, mediaDataUrl);
+    if (avisoImportacion) {
+      const aviso = avisoImportacion;
+      setMensajes((m) => [...m, { rol: "ia", texto: aviso }]);
+    }
   }
 
   async function asignarSemana(semana: number) {

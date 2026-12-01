@@ -40,11 +40,20 @@ function matchMeta(html: string, prop: string): string | undefined {
   return undefined;
 }
 
+function tituloDeLaPagina(html: string): string | undefined {
+  const m = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+  if (!m?.[1]) return undefined;
+  const t = decodeHtmlEntities(m[1].replace(/\s+/g, " ").trim());
+  return t.length >= 4 ? t : undefined;
+}
+
 export function parseOgTagsFromHtml(html: string): ParsedOgTags {
   return {
-    title: matchMeta(html, "title"),
+    // Sin og:title, el <title> de la pagina es el titulo: Pinterest
+    // y media web lo traen ahi y la tarjeta no debe salir sin nombre.
+    title: matchMeta(html, "title") ?? tituloDeLaPagina(html),
     description: matchMeta(html, "description"),
-    image: matchMeta(html, "image"),
+    image: matchMeta(html, "image:secure_url") ?? matchMeta(html, "image"),
     video:
       matchMeta(html, "video:secure_url") ??
       matchMeta(html, "video:url") ??

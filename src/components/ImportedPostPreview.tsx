@@ -11,6 +11,7 @@ const PLATFORM_ICONS = {
   instagram: Instagram,
   tiktok: Music2,
   youtube: Youtube,
+  web: Link2,
 } as const;
 
 function linkDomain(url?: string): string {

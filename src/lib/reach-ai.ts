@@ -59,6 +59,8 @@ const BOOST_MISMA_RED: Record<SourcePlatform, Partial<Record<Red, number>>> = {
   facebook: { facebook: 1.1 },
   tiktok: { tiktok: 1.15 },
   youtube: { youtube: 1.12 },
+  // Un link web no es ninguna de las redes: sin boost de misma red.
+  web: {},
 };
 
 function mercadosParaNicho(

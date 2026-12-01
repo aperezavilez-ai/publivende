@@ -69,6 +69,19 @@ function normalizeUrl(url: string): string {
   return url.trim().match(/^https?:\/\//i) ? url.trim() : `https://${url.trim()}`;
 }
 
+function nombreSitio(url: string): string | undefined {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./i, "");
+    const partes = host.split(".").filter(Boolean);
+    const prefijos = new Set(["m", "mx", "es", "app", "web", "blog"]);
+    while (partes.length > 2 && prefijos.has(partes[0])) partes.shift();
+    const nombre = partes[0] ?? "";
+    return nombre ? nombre.charAt(0).toUpperCase() + nombre.slice(1) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function buildFacebookManualHint(url: string, connected: boolean): { caption: string; warning: string } {
   const page = extractFacebookPageName(url);
   const pageLabel = page ? ` de ${page}` : "";
@@ -106,7 +119,7 @@ export async function fetchMetadataFromLink(
 
   const normalized = normalizeUrl(url);
   const platform = detectPlatform(normalized);
-  if (!platform) throw new Error("Link no reconocido. Usa Facebook, Instagram, TikTok o YouTube.");
+  if (!platform) throw new Error("Eso no parece un link válido.");
 
   const isVideo =
     platform === "tiktok" ||
@@ -115,7 +128,12 @@ export async function fetchMetadataFromLink(
     normalized.includes("/shorts") ||
     normalized.includes("/share/v/");
 
-  let resolvedPageName = platform === "facebook" ? extractFacebookPageName(normalized) : undefined;
+  let resolvedPageName =
+    platform === "facebook"
+      ? extractFacebookPageName(normalized)
+      : platform === "web"
+        ? nombreSitio(normalized)
+        : undefined;
   const base = (): Omit<SourceMetadata, "originalCaption" | "mediaUrl" | "fetchedFromLink"> => ({
     platform,
     url: normalized,
