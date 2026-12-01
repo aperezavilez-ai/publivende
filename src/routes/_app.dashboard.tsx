@@ -246,18 +246,116 @@ function CabinaDifusion() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // [LA CABINA RECUERDA — 2026-12-01] La sesion de TRABAJO se guarda
+  // en sessionStorage: el chat y la tarjeta del link en una clave, y
+  // el borrador en una clave por modo (mio/casa). Salir a otra
+  // seccion o refrescar la pagina ya NO borra lo que habia (Luis
+  // perdio una corrida entera por ir a copiar una captura a Red
+  // PubliVende y volver). sessionStorage vive solo en esta pestana
+  // y muere al cerrarla: no se acumula nada entre dias y lo ya
+  // programado/publicado sigue viviendo solo en Metricas. La
+  // limpieza deliberada es el boton «Limpiar chat».
+  const claveDraft = casa ? "pv-cabina-draft-casa" : "pv-cabina-draft-mio";
+  const [sesionClaveDraft, setSesionClaveDraft] = useState<string | null>(null);
+  const [chatHidratado, setChatHidratado] = useState(false);
+
   useEffect(() => {
-    // Sin guardado: al cambiar de modo (mio/casa) el borrador abre
-    // vacio, y al refrescar la pagina todo el panel abre limpio.
-    setDraft(emptyDraftClient());
+    // Al montar: se recupera el chat y la tarjeta del link.
+    try {
+      const raw = sessionStorage.getItem("pv-cabina-chat");
+      if (raw) {
+        const s = JSON.parse(raw) as {
+          mensajes?: Mensaje[];
+          fuenteActual?: SourceMetadata | null;
+        };
+        if (s.mensajes?.length) setMensajes(s.mensajes);
+        if (s.fuenteActual) setFuenteActual(s.fuenteActual);
+      }
+    } catch {
+      /* sin almacenamiento: la sesion vive en memoria, como antes */
+    }
+    setChatHidratado(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    // Al montar o cambiar de modo: se recupera el borrador de ESE
+    // modo; si no hay sesion guardada, abre vacio (como siempre).
+    try {
+      const raw = sessionStorage.getItem(claveDraft);
+      if (raw) {
+        setDraft(JSON.parse(raw) as PlanDraft);
+      } else {
+        setDraft(emptyDraftClient());
+      }
+    } catch {
+      setDraft(emptyDraftClient());
+    }
+    setSesionClaveDraft(claveDraft);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [casa]);
+
+  useEffect(() => {
+    // Guarda el chat y la tarjeta. Si la sesion esta virgen (sin
+    // ningun mensaje del usuario ni tarjeta), no se guarda nada:
+    // la visita nueva abre con el saludo fresco de siempre.
+    if (!chatHidratado) return;
+    try {
+      const hayTrabajo = mensajes.some((m) => m.rol === "user") || !!fuenteActual;
+      if (!hayTrabajo) {
+        sessionStorage.removeItem("pv-cabina-chat");
+        return;
+      }
+      sessionStorage.setItem("pv-cabina-chat", JSON.stringify({ mensajes, fuenteActual }));
+    } catch {
+      /* almacenamiento lleno o no disponible: sigue en memoria */
+    }
+  }, [mensajes, fuenteActual, chatHidratado]);
+
+  useEffect(() => {
+    // Guarda el borrador SOLO cuando la clave cargada es la del
+    // modo actual: al cambiar de modo, la primera pasada trae el
+    // borrador anterior y no debe escribirlo en la clave del otro.
+    if (!sesionClaveDraft || sesionClaveDraft !== claveDraft) return;
+    try {
+      const hayTrabajo = draft.semanas.some((w) => w.fuente) || !!draft.propuesta;
+      if (!hayTrabajo) {
+        sessionStorage.removeItem(claveDraft);
+        return;
+      }
+      sessionStorage.setItem(claveDraft, JSON.stringify(draft));
+    } catch {
+      /* almacenamiento lleno o no disponible: sigue en memoria */
+    }
+  }, [draft, sesionClaveDraft, claveDraft]);
+
+  function limpiarChat() {
+    // Limpieza DELIBERADA (orden de Luis): cada compartida es
+    // independiente; esto borra la sesion de trabajo completa —
+    // chat, tarjeta, adjunto y borrador de AMBOS modos — y la
+    // Cabina abre limpia con su saludo.
+    try {
+      sessionStorage.removeItem("pv-cabina-chat");
+      sessionStorage.removeItem("pv-cabina-draft-mio");
+      sessionStorage.removeItem("pv-cabina-draft-casa");
+    } catch {
+      /* sin almacenamiento: basta con limpiar el estado */
+    }
+    setFuenteActual(null);
+    setAdjunto(null);
+    setDraft(emptyDraftClient());
+    setMensajes([]);
+    loadPanel();
+  }
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [mensajes, enviando, publicando]);
 
   function persistDraft(next: PlanDraft) {
-    // Solo en memoria, durante la sesion: no se guarda nada.
+    // El borrador se aplica al estado y la sesion de trabajo lo
+    // guarda sola (efectos de sesion de abajo): salir a otra
+    // seccion o refrescar ya no lo pierde.
     setDraft(next);
   }
 
@@ -653,6 +751,13 @@ function CabinaDifusion() {
           <span className="text-xs text-muted-foreground">
             pégame tu link y dime cómo lo quieres — yo hago el resto
           </span>
+          <button
+            type="button"
+            onClick={limpiarChat}
+            className="ml-auto shrink-0 rounded-full border border-border px-2.5 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            Limpiar chat
+          </button>
         </div>
         {iaCaida && (
           <div className="flex items-start gap-2 border-b border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-800 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
