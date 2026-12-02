@@ -133,6 +133,55 @@ export async function waitForTikTokPublish(
   };
 }
 
+/**
+ * [TIKTOK BANDEJA — 2026-12-01] Espera la confirmación de la vía
+ * Upload (bandeja): el éxito NO es PUBLISH_COMPLETE sino
+ * SEND_TO_USER_INBOX — el video quedó como borrador en la app
+ * de TikTok de la cuenta, listo para publicarse con un toque.
+ */
+export async function esperarBandejaTikTok(
+  publishId: string,
+  accessToken: string,
+): Promise<{ ok: boolean; status?: string; error?: string }> {
+  let lastStatus: string | undefined;
+  for (let attempt = 0; attempt < TIKTOK_POLL_ATTEMPTS; attempt++) {
+    if (attempt > 0) await sleep(POLL_INTERVAL_MS);
+    try {
+      const res = await fetch("https://open.tiktokapis.com/v2/post/publish/status/fetch/", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ publish_id: publishId }),
+      });
+      const json = (await res.json()) as {
+        data?: { status?: string; fail_reason?: string };
+        error?: { code?: string; message?: string };
+      };
+      lastStatus = json.data?.status ?? lastStatus;
+      if (json.data?.status === "SEND_TO_USER_INBOX" || json.data?.status === "PUBLISH_COMPLETE") {
+        return { ok: true, status: json.data.status };
+      }
+      if (json.data?.status === "FAILED") {
+        const codigo = json.error?.code ? ` [codigo TikTok: ${json.error.code}]` : "";
+        return {
+          ok: false,
+          status: json.data.status,
+          error: `${json.data.fail_reason ?? json.error?.message ?? "TikTok reportó FAILED"}${codigo}`,
+        };
+      }
+    } catch {
+      // Error transitorio de red al consultar: seguir dentro del presupuesto.
+    }
+  }
+  return {
+    ok: false,
+    status: lastStatus,
+    error: `TikTok sigue procesando el borrador (publish_id ${publishId})`,
+  };
+}
+
 async function createInstagramContainer(
   igUserId: string,
   body: Record<string, unknown>,
@@ -381,12 +430,32 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
     return { red: "tiktok", surface: "fyp", ok: false, error: "TikTok requiere video con URL pública" };
   }
 
-  // [TIKTOK POR BYTES — 2026-11-30] PULL_FROM_URL murio en vivo:
-  // TikTok exige que el dominio del video este verificado como
+  // [TIKTOK DESDE CERO — 2026-12-01] Reescrito completo tras la
+  // auditoría de la ruta entera. Lo que la documentación oficial
+  // de TikTok dice y el código viejo no veía: la regla para apps
+  // SIN AUDITAR tiene DOS mitades — el post debe ir en SELF_ONLY
+  // **y la CUENTA debe ser privada al momento de publicar**. La
+  // cuenta oficial @publivende es PÚBLICA, así que el init de
+  // Direct Post cae con
+  // «unaudited_client_can_only_post_to_private_accounts» aunque
+  // el nivel sea SELF_ONLY (medido en vivo el 2026-12-01: el
+  // reintento en privado cayó con el mismo código). La escalera
+  // de esta función, sin callejones:
+  //   1. Direct Post al mejor nivel que creator_info permita.
+  //   2. Si la puerta es la auditoría, Direct Post en SELF_ONLY.
+  //   3. Si la puerta sigue cerrada, la vía Upload (BANDEJA):
+  //      TikTok la declara fuera de la auditoría de Direct Post;
+  //      el video queda como borrador en la app de la cuenta y
+  //      se publica con un toque, ya en público.
+  // Cada escalón deja su error con el código de TikTok; el
+  // fracaso total compone los tres. Lo público automático llega
+  // solo cuando TikTok apruebe la auditoría (Fase 2).
+  //
+  // [TIKTOK POR BYTES — 2026-11-30] PULL_FROM_URL murió en vivo:
+  // TikTok exige que el dominio del video esté verificado como
   // propio en la app, y el video vive en el dominio de Supabase,
-  // que no se puede verificar («Please review our URL ownership
-  // verification rules», medido el 2026-11-30). Se sube el
-  // ARCHIVO por bytes (FILE_UPLOAD): ningun dominio de por medio.
+  // que no se puede verificar. Se sube el ARCHIVO por bytes
+  // (FILE_UPLOAD): ningún dominio de por medio.
   const mediaRes = await fetch(input.mediaUrl);
   if (!mediaRes.ok) {
     return {
@@ -401,24 +470,23 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   if (size === 0) {
     return { red: "tiktok", surface: "fyp", ok: false, error: "El video para TikTok llego vacio" };
   }
-  // Troceo valido para TikTok: cada trozo entre 5 y 64 MB; un
-  // video de hasta 64 MB puede ir en un solo trozo de su tamano.
+  // Troceo válido para TikTok: cada trozo entre 5 y 64 MB; un
+  // video menor a 5 MB va entero en un solo trozo de su tamaño.
   const MAX_CHUNK = 64 * 1024 * 1024;
   const totalChunks = Math.max(1, Math.ceil(size / MAX_CHUNK));
   const chunkSize = Math.ceil(size / totalChunks);
+  const sourceInfo = {
+    source: "FILE_UPLOAD",
+    video_size: size,
+    chunk_size: chunkSize,
+    total_chunk_count: totalChunks,
+  };
 
-  // [TIKTOK NIVELES — 2026-11-30] Nada de adivinar el nivel por la
-  // llave: se le pregunta a TikTok que niveles permite ESTA cuenta
-  // con ESTA app (creator_info) y se usa el mayor permitido. A una
-  // app sin revision solo le ofrece SELF_ONLY; con Produccion
-  // aprobada ofrece PUBLIC_TO_EVERYONE y se vuelve solo a publico.
-  // Los niveles ofrecidos quedan escritos en el resultado: si la
-  // publicacion falla, el error dice que permitia TikTok.
+  // creator_info: qué niveles permite ESTA cuenta con ESTA app
+  // y qué interacciones trae desactivadas (se respetan tal cual:
+  // pedir encendido lo que la cuenta trae apagado es un rechazo).
   let nivelesPermitidos: string[] = [];
-  // [TIKTOK CODIGO — 2026-12-01] creator_info tambien dice que
-  // interacciones tiene DESACTIVADAS la cuenta (dueto, stitch,
-  // comentarios): si la cuenta las trae apagadas y el post pide
-  // encenderlas, TikTok rechaza el init. Se leen y se respetan.
+  let cuentaTikTok = "";
   let cuentaFlags = { duet: false, stitch: false, comment: false };
   let creatorInfoError = "";
   try {
@@ -432,6 +500,7 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
     });
     const ciJson = (await ciRes.json()) as {
       data?: {
+        creator_username?: string;
         privacy_level_options?: string[];
         duet_disabled?: boolean;
         stitch_disabled?: boolean;
@@ -439,6 +508,7 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
       };
       error?: { code?: string; message?: string };
     };
+    cuentaTikTok = ciJson.data?.creator_username ?? "";
     nivelesPermitidos = ciJson.data?.privacy_level_options ?? [];
     cuentaFlags = {
       duet: ciJson.data?.duet_disabled === true,
@@ -449,7 +519,7 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
       creatorInfoError = `${ciJson.error.code}: ${ciJson.error.message ?? ""}`.trim();
     }
   } catch {
-    /* sin creator_info se cae al criterio por la llave */
+    /* sin creator_info se cae a los niveles por defecto */
   }
   const esSandbox = (process.env.TIKTOK_CLIENT_KEY ?? "").startsWith("sb");
   const nivelElegido = nivelesPermitidos.includes("PUBLIC_TO_EVERYONE")
@@ -457,15 +527,35 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
     : nivelesPermitidos.includes("SELF_ONLY")
       ? "SELF_ONLY"
       : (nivelesPermitidos[0] ?? (esSandbox ? "SELF_ONLY" : "PUBLIC_TO_EVERYONE"));
-  // [TIKTOK NO AUDITADA — 2026-12-01] El codigo que por fin
-  // devolvio TikTok en vivo lo dice todo:
-  // «unaudited_client_can_only_post_to_private_accounts» — la app
-  // aun no pasa la revision de TikTok y solo puede publicar en
-  // PRIVADO. Se intenta primero el nivel elegido; si TikTok
-  // responde con ese codigo, se reintenta UNA vez en SELF_ONLY y
-  // el post SI sale (privado y declarado). Lo publico llega solo
-  // cuando TikTok apruebe la revision de Produccion (Fase 2).
-  const intentarInit = async (nivel: string) => {
+
+  const subirBytes = async (uploadUrl: string): Promise<string | null> => {
+    for (let i = 0; i < totalChunks; i++) {
+      const start = i * chunkSize;
+      const end = Math.min(size, start + chunkSize) - 1;
+      const upRes = await fetch(uploadUrl, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "video/mp4",
+          "Content-Length": String(end - start + 1),
+          "Content-Range": `bytes ${start}-${end}/${size}`,
+        },
+        body: buf.subarray(start, end + 1),
+      });
+      if (!(upRes.status === 200 || upRes.status === 201 || upRes.status === 206)) {
+        return `TikTok rechazo el trozo ${i + 1} de ${totalChunks} (${upRes.status})`;
+      }
+    }
+    return null;
+  };
+
+  type InitJson = {
+    data?: { publish_id?: string; upload_url?: string };
+    error?: { code?: string; message?: string };
+  };
+  const CODIGO_SIN_AUDITAR = "unaudited_client_can_only_post_to_private_accounts";
+
+  // ——— Escalones 1 y 2: Direct Post ———
+  const intentarDirecto = async (nivel: string): Promise<InitJson> => {
     const res = await fetch("https://open.tiktokapis.com/v2/post/publish/video/init/", {
       method: "POST",
       headers: {
@@ -476,110 +566,118 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
         post_info: {
           title: input.copy.slice(0, 150),
           privacy_level: nivel,
-          // Lo que la cuenta trae desactivado se publica desactivado:
-          // pedirlo encendido contra su ajuste es un rechazo de TikTok.
           disable_duet: cuentaFlags.duet,
           disable_comment: cuentaFlags.comment,
           disable_stitch: cuentaFlags.stitch,
         },
-        source_info: {
-          source: "FILE_UPLOAD",
-          video_size: size,
-          chunk_size: chunkSize,
-          total_chunk_count: totalChunks,
-        },
+        source_info: sourceInfo,
       }),
     });
-    return (await res.json()) as {
-      data?: { publish_id?: string; upload_url?: string };
-      error?: { code?: string; message?: string };
-    };
+    return (await res.json()) as InitJson;
   };
-  let nivelFinal = nivelElegido;
-  let initJson = await intentarInit(nivelElegido);
-  let reintentoPrivado = false;
-  // [TIKTOK NO AUDITADA — 2026-12-01] El resultado del reintento
-  // tambien queda escrito en el error: en la primera corrida el
-  // reintento cayo y su error se descarto, dejando el veredicto
-  // sin forma de saber si el reintento corrio. Nunca mas.
-  let reintentoError = "";
-  if (
-    !initJson.data?.publish_id &&
-    initJson.error?.code === "unaudited_client_can_only_post_to_private_accounts" &&
-    nivelElegido !== "SELF_ONLY"
-  ) {
-    const segundo = await intentarInit("SELF_ONLY");
-    if (segundo.data?.publish_id) {
-      initJson = segundo;
-      nivelFinal = "SELF_ONLY";
-      reintentoPrivado = true;
-    } else {
-      const cod2 = segundo.error?.code ? ` [codigo TikTok: ${segundo.error.code}]` : "";
-      reintentoError = `; reintento en SELF_ONLY tambien rechazado: ${segundo.error?.message ?? "sin respuesta de TikTok"}${cod2}`;
+
+  const nivelesAProbar =
+    nivelElegido === "SELF_ONLY" ? ["SELF_ONLY"] : [nivelElegido, "SELF_ONLY"];
+  let directo: InitJson | null = null;
+  let nivelUsado = "";
+  let errorDirecto = "";
+  for (const nivel of nivelesAProbar) {
+    const intento = await intentarDirecto(nivel);
+    if (intento.data?.publish_id && intento.data?.upload_url) {
+      directo = intento;
+      nivelUsado = nivel;
+      break;
     }
+    const cod = intento.error?.code ? ` [codigo TikTok: ${intento.error.code}]` : "";
+    errorDirecto += `${errorDirecto ? "; " : ""}directo en ${nivel}: ${intento.error?.message ?? "sin respuesta de TikTok"}${cod}`;
+    // Solo se sigue bajando la escalera cuando la puerta es la
+    // auditoría; cualquier otro rechazo de Direct Post es final.
+    if (intento.error?.code !== CODIGO_SIN_AUDITAR) break;
   }
-  const salePrivado = nivelFinal !== "PUBLIC_TO_EVERYONE";
-  if (!initJson.data?.publish_id || !initJson.data?.upload_url) {
-    // [TIKTOK CODIGO — 2026-12-01] El mensaje generico de TikTok
-    // («Please review our integration guidelines») no dice nada;
-    // su CODIGO de error si (scope, nivel, cuenta, formato). Antes
-    // el codigo se tiraba y cuatro correcciones se hicieron a
-    // ciegas: desde hoy el error guardado lo lleva siempre.
-    const codigo = initJson.error?.code ? ` [codigo TikTok: ${initJson.error.code}]` : "";
-    const flagsTxt = `dueto ${cuentaFlags.duet ? "off" : "on"}, stitch ${cuentaFlags.stitch ? "off" : "on"}, comentarios ${cuentaFlags.comment ? "off" : "on"}`;
-    const ciTxt = creatorInfoError ? `; creator_info fallo: ${creatorInfoError}` : "";
-    return {
-      red: "tiktok",
-      surface: "fyp",
-      ok: false,
-      error: `${initJson.error?.message ?? "TikTok init falló"}${codigo} (TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; se eligió: ${nivelFinal}; ajustes de la cuenta: ${flagsTxt}${ciTxt}${reintentoError})`,
-    };
-  }
-  for (let i = 0; i < totalChunks; i++) {
-    const start = i * chunkSize;
-    const end = Math.min(size, start + chunkSize) - 1;
-    const upRes = await fetch(initJson.data.upload_url, {
-      method: "PUT",
-      headers: {
-        "Content-Type": "video/mp4",
-        "Content-Length": String(end - start + 1),
-        "Content-Range": `bytes ${start}-${end}/${size}`,
-      },
-      body: buf.subarray(start, end + 1),
-    });
-    if (!(upRes.status === 200 || upRes.status === 201 || upRes.status === 206)) {
+
+  if (directo?.data?.publish_id && directo.data?.upload_url) {
+    const errSubida = await subirBytes(directo.data.upload_url);
+    if (errSubida) return { red: "tiktok", surface: "fyp", ok: false, error: errSubida };
+    // El publish_id solo prueba que TikTok aceptó el envío, NO
+    // que publicó: éxito únicamente con PUBLISH_COMPLETE.
+    const confirmed = await waitForTikTokPublish(directo.data.publish_id, input.accessToken);
+    if (!confirmed.ok) {
       return {
         red: "tiktok",
         surface: "fyp",
+        channel_name: "For You Page",
+        external_id: directo.data.publish_id,
         ok: false,
-        error: `TikTok rechazo el trozo ${i + 1} de ${totalChunks} (${upRes.status})`,
+        error:
+          nivelUsado !== "PUBLIC_TO_EVERYONE"
+            ? `${confirmed.error ?? "TikTok no confirmó la publicación"} (el post iba en privado: app sin auditar)`
+            : (confirmed.error ?? "TikTok no confirmó la publicación"),
       };
     }
-  }
-  // Real v1: el publish_id solo prueba que TikTok aceptó el envío, NO que
-  // publicó. Éxito únicamente con la confirmación PUBLISH_COMPLETE.
-  const confirmed = await waitForTikTokPublish(initJson.data.publish_id, input.accessToken);
-  if (!confirmed.ok) {
     return {
       red: "tiktok",
       surface: "fyp",
-      channel_name: "For You Page",
-      external_id: initJson.data.publish_id,
+      channel_name:
+        nivelUsado === "PUBLIC_TO_EVERYONE"
+          ? "For You Page"
+          : "For You Page (privado: app de TikTok aun sin auditar)",
+      external_id: directo.data.publish_id,
+      ok: true,
+    };
+  }
+
+  // ——— Escalón 3: la bandeja (Upload API) ———
+  const flagsTxt = `dueto ${cuentaFlags.duet ? "off" : "on"}, stitch ${cuentaFlags.stitch ? "off" : "on"}, comentarios ${cuentaFlags.comment ? "off" : "on"}`;
+  const ciTxt = creatorInfoError ? `; creator_info fallo: ${creatorInfoError}` : "";
+  const contexto = `(cuenta del token: ${cuentaTikTok ? `@${cuentaTikTok}` : "sin identificar"}; TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; ajustes de la cuenta: ${flagsTxt}${ciTxt})`;
+  let bandeja: InitJson | null = null;
+  let errorBandeja = "";
+  try {
+    const bRes = await fetch("https://open.tiktokapis.com/v2/post/publish/inbox/video/init/", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ source_info: sourceInfo }),
+    });
+    const bJson = (await bRes.json()) as InitJson;
+    if (bJson.data?.publish_id && bJson.data?.upload_url) {
+      bandeja = bJson;
+    } else {
+      const cod = bJson.error?.code ? ` [codigo TikTok: ${bJson.error.code}]` : "";
+      errorBandeja = `bandeja: ${bJson.error?.message ?? "sin respuesta de TikTok"}${cod}`;
+    }
+  } catch (e) {
+    errorBandeja = `bandeja: sin respuesta de TikTok (${e instanceof Error ? e.message : "error de red"})`;
+  }
+
+  if (!bandeja?.data?.publish_id || !bandeja.data?.upload_url) {
+    return {
+      red: "tiktok",
+      surface: "fyp",
       ok: false,
-      error: reintentoPrivado
-        ? `${confirmed.error ?? "TikTok no confirmó la publicación"} (el post iba en privado: app sin auditar)`
-        : (confirmed.error ?? "TikTok no confirmó la publicación"),
+      error: `TikTok no acepto el video por ninguna via — ${errorDirecto}; ${errorBandeja} ${contexto}`,
+    };
+  }
+  const errSubidaB = await subirBytes(bandeja.data.upload_url);
+  if (errSubidaB) return { red: "tiktok", surface: "fyp", ok: false, error: errSubidaB };
+  const enBandeja = await esperarBandejaTikTok(bandeja.data.publish_id, input.accessToken);
+  if (!enBandeja.ok) {
+    return {
+      red: "tiktok",
+      surface: "fyp",
+      channel_name: "Bandeja de TikTok",
+      external_id: bandeja.data.publish_id,
+      ok: false,
+      error: enBandeja.error ?? "TikTok no confirmó el borrador",
     };
   }
   return {
     red: "tiktok",
     surface: "fyp",
-    channel_name: reintentoPrivado
-      ? "For You Page (privado: app de TikTok aun sin auditar)"
-      : salePrivado
-        ? "For You Page (privado: TikTok solo permite privado a esta app/cuenta)"
-        : "For You Page",
-    external_id: initJson.data.publish_id,
+    channel_name: "Bandeja de TikTok (borrador en la app: un toque para publicarlo)",
+    external_id: bandeja.data.publish_id,
     ok: true,
   };
 }

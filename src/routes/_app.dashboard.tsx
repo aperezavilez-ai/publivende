@@ -378,17 +378,18 @@ function CabinaDifusion() {
       const okRedes = sup.filter((s) => s.ok).map((s) => s.red);
       const malRedes = sup.filter((s) => !s.ok);
       const notasPrivado = sup.filter((s) => s.ok && s.channel_name?.includes("privado"));
+      const notasBandeja = sup.filter((s) => s.ok && s.channel_name?.includes("Bandeja de TikTok"));
       const notasAviso = sup.filter((s) => s.ok && s.aviso);
       const textoRes = sup.length
         ? `Resultado real, red por red: salió en ${okRedes.join(", ") || "ninguna"}.` +
           (malRedes.length
             ? ` No salió en: ${malRedes.map((s) => `${s.red}${s.error ? ` (${s.error})` : ""}`).join(", ")}.`
             : " Todas las redes lo recibieron.") +
-          (malRedes.some((s) => s.red === "tiktok") && res.tiktokSandbox === false
-            ? " OJO: el servidor NO está viendo la llave de TikTok como Sandbox (no empieza con «sb»), así que pidió publicar en público y TikTok lo rechazó. Hay que revisar TIKTOK_CLIENT_KEY en Vercel."
-            : "") +
           (notasPrivado.length
-            ? ` Ojo: ${notasPrivado.map((s) => s.red).join(", ")} salió como PRIVADO porque la app sigue en Sandbox; será público cuando TikTok apruebe Producción.`
+            ? ` Ojo: ${notasPrivado.map((s) => s.red).join(", ")} salió como PRIVADO porque la app de TikTok aún no pasa su auditoría; será público cuando TikTok la apruebe.`
+            : "") +
+          (notasBandeja.length
+            ? ` Ojo: ${notasBandeja.map((s) => s.red).join(", ")} llegó a la BANDEJA de la cuenta de TikTok como borrador — la app aún no está auditada y esa es la vía oficial de TikTok mientras tanto: ábrelo en la app de TikTok y dale publicar, y queda público con ese toque.`
             : "") +
           (notasAviso.length ? ` Ojo: ${notasAviso.map((s) => s.aviso).join(" ")}` : "") +
           (res.confirmacion?.ok
