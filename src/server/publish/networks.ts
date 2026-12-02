@@ -457,36 +457,60 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
     : nivelesPermitidos.includes("SELF_ONLY")
       ? "SELF_ONLY"
       : (nivelesPermitidos[0] ?? (esSandbox ? "SELF_ONLY" : "PUBLIC_TO_EVERYONE"));
-  const salePrivado = nivelElegido !== "PUBLIC_TO_EVERYONE";
-
-  const initRes = await fetch("https://open.tiktokapis.com/v2/post/publish/video/init/", {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${input.accessToken}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      post_info: {
-        title: input.copy.slice(0, 150),
-        privacy_level: nivelElegido,
-        // Lo que la cuenta trae desactivado se publica desactivado:
-        // pedirlo encendido contra su ajuste es un rechazo de TikTok.
-        disable_duet: cuentaFlags.duet,
-        disable_comment: cuentaFlags.comment,
-        disable_stitch: cuentaFlags.stitch,
+  // [TIKTOK NO AUDITADA — 2026-12-01] El codigo que por fin
+  // devolvio TikTok en vivo lo dice todo:
+  // «unaudited_client_can_only_post_to_private_accounts» — la app
+  // aun no pasa la revision de TikTok y solo puede publicar en
+  // PRIVADO. Se intenta primero el nivel elegido; si TikTok
+  // responde con ese codigo, se reintenta UNA vez en SELF_ONLY y
+  // el post SI sale (privado y declarado). Lo publico llega solo
+  // cuando TikTok apruebe la revision de Produccion (Fase 2).
+  const intentarInit = async (nivel: string) => {
+    const res = await fetch("https://open.tiktokapis.com/v2/post/publish/video/init/", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${input.accessToken}`,
+        "Content-Type": "application/json",
       },
-      source_info: {
-        source: "FILE_UPLOAD",
-        video_size: size,
-        chunk_size: chunkSize,
-        total_chunk_count: totalChunks,
-      },
-    }),
-  });
-  const initJson = (await initRes.json()) as {
-    data?: { publish_id?: string; upload_url?: string };
-    error?: { code?: string; message?: string };
+      body: JSON.stringify({
+        post_info: {
+          title: input.copy.slice(0, 150),
+          privacy_level: nivel,
+          // Lo que la cuenta trae desactivado se publica desactivado:
+          // pedirlo encendido contra su ajuste es un rechazo de TikTok.
+          disable_duet: cuentaFlags.duet,
+          disable_comment: cuentaFlags.comment,
+          disable_stitch: cuentaFlags.stitch,
+        },
+        source_info: {
+          source: "FILE_UPLOAD",
+          video_size: size,
+          chunk_size: chunkSize,
+          total_chunk_count: totalChunks,
+        },
+      }),
+    });
+    return (await res.json()) as {
+      data?: { publish_id?: string; upload_url?: string };
+      error?: { code?: string; message?: string };
+    };
   };
+  let nivelFinal = nivelElegido;
+  let initJson = await intentarInit(nivelElegido);
+  let reintentoPrivado = false;
+  if (
+    !initJson.data?.publish_id &&
+    initJson.error?.code === "unaudited_client_can_only_post_to_private_accounts" &&
+    nivelElegido !== "SELF_ONLY"
+  ) {
+    const segundo = await intentarInit("SELF_ONLY");
+    if (segundo.data?.publish_id) {
+      initJson = segundo;
+      nivelFinal = "SELF_ONLY";
+      reintentoPrivado = true;
+    }
+  }
+  const salePrivado = nivelFinal !== "PUBLIC_TO_EVERYONE";
   if (!initJson.data?.publish_id || !initJson.data?.upload_url) {
     // [TIKTOK CODIGO — 2026-12-01] El mensaje generico de TikTok
     // («Please review our integration guidelines») no dice nada;
@@ -500,7 +524,7 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
       red: "tiktok",
       surface: "fyp",
       ok: false,
-      error: `${initJson.error?.message ?? "TikTok init falló"}${codigo} (TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; se eligió: ${nivelElegido}; ajustes de la cuenta: ${flagsTxt}${ciTxt})`,
+      error: `${initJson.error?.message ?? "TikTok init falló"}${codigo} (TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; se eligió: ${nivelFinal}; ajustes de la cuenta: ${flagsTxt}${ciTxt})`,
     };
   }
   for (let i = 0; i < totalChunks; i++) {
@@ -540,9 +564,11 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   return {
     red: "tiktok",
     surface: "fyp",
-    channel_name: salePrivado
-      ? "For You Page (privado: TikTok solo permite privado a esta app/cuenta)"
-      : "For You Page",
+    channel_name: reintentoPrivado
+      ? "For You Page (privado: app de TikTok aun sin auditar)"
+      : salePrivado
+        ? "For You Page (privado: TikTok solo permite privado a esta app/cuenta)"
+        : "For You Page",
     external_id: initJson.data.publish_id,
     ok: true,
   };
