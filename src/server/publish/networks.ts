@@ -498,6 +498,11 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
   let nivelFinal = nivelElegido;
   let initJson = await intentarInit(nivelElegido);
   let reintentoPrivado = false;
+  // [TIKTOK NO AUDITADA — 2026-12-01] El resultado del reintento
+  // tambien queda escrito en el error: en la primera corrida el
+  // reintento cayo y su error se descarto, dejando el veredicto
+  // sin forma de saber si el reintento corrio. Nunca mas.
+  let reintentoError = "";
   if (
     !initJson.data?.publish_id &&
     initJson.error?.code === "unaudited_client_can_only_post_to_private_accounts" &&
@@ -508,6 +513,9 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
       initJson = segundo;
       nivelFinal = "SELF_ONLY";
       reintentoPrivado = true;
+    } else {
+      const cod2 = segundo.error?.code ? ` [codigo TikTok: ${segundo.error.code}]` : "";
+      reintentoError = `; reintento en SELF_ONLY tambien rechazado: ${segundo.error?.message ?? "sin respuesta de TikTok"}${cod2}`;
     }
   }
   const salePrivado = nivelFinal !== "PUBLIC_TO_EVERYONE";
@@ -524,7 +532,7 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
       red: "tiktok",
       surface: "fyp",
       ok: false,
-      error: `${initJson.error?.message ?? "TikTok init falló"}${codigo} (TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; se eligió: ${nivelFinal}; ajustes de la cuenta: ${flagsTxt}${ciTxt})`,
+      error: `${initJson.error?.message ?? "TikTok init falló"}${codigo} (TikTok permite a esta cuenta: ${nivelesPermitidos.join(", ") || "sin dato"}; se eligió: ${nivelFinal}; ajustes de la cuenta: ${flagsTxt}${ciTxt}${reintentoError})`,
     };
   }
   for (let i = 0; i < totalChunks; i++) {
@@ -558,7 +566,9 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
       channel_name: "For You Page",
       external_id: initJson.data.publish_id,
       ok: false,
-      error: confirmed.error ?? "TikTok no confirmó la publicación",
+      error: reintentoPrivado
+        ? `${confirmed.error ?? "TikTok no confirmó la publicación"} (el post iba en privado: app sin auditar)`
+        : (confirmed.error ?? "TikTok no confirmó la publicación"),
     };
   }
   return {

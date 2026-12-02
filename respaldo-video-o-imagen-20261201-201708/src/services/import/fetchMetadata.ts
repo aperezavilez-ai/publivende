@@ -1,0 +1,346 @@
+import { detectPlatform, SOURCE_LABELS, type SourcePlatform } from "./detectPlatform";
+import type { TipoPost } from "@/lib/mock/types";
+import { scrapeLinkOgTags } from "@/lib/api/link-metadata.functions";
+import { fetchFacebookPostContent } from "@/lib/api/facebook-post.functions";
+import { isFacebookAdCode } from "./detectInput";
+import {
+  extractFacebookPageName,
+  isLoginWallText,
+  isUsefulOg,
+  pickCaption,
+} from "./parseOgTags";
+import { sanitizeMediaUrl } from "./mediaUrl";
+import { getSessionToken } from "@/lib/production/session";
+
+/** Catálogo demo — en producción viene de Graph API */
+const KNOWN_POST_MEDIA: { match: RegExp; imageUrl: string; pageName?: string }[] = [
+  {
+    match: /gafcore|última oportunidad|despegue solidario|tu idea \+ ia/i,
+    imageUrl: "/demo/gafcore-post.png",
+    pageName: "GafCore",
+  },
+];
+
+function enrichFacebookMedia(caption: string, image: string, pageName?: string) {
+  let media = sanitizeMediaUrl(image);
+  let page = pageName;
+  if (!media) {
+    for (const known of KNOWN_POST_MEDIA) {
+      if (known.match.test(caption)) {
+        media = known.imageUrl;
+        page = page ?? known.pageName;
+        break;
+      }
+    }
+  }
+  return { mediaUrl: media, pageName: page };
+}
+
+export interface FetchMetadataOptions {
+  facebookConnected?: boolean;
+  facebookPageName?: string;
+  facebookToken?: string;
+}
+
+export interface SourceMetadata {
+  platform: SourcePlatform;
+  url: string;
+  originalCaption: string;
+  mediaUrl: string;
+  mediaType: TipoPost;
+  /** Portada del video (su imagen): la publicacion se muestra
+   * completa como es, con su foto de portada y su video. */
+  coverUrl?: string;
+  title?: string;
+  /** Descripción OG del enlace (preview al compartir). */
+  linkDescription?: string;
+  fetchedFromLink: boolean;
+  needsManualInput?: boolean;
+  fetchWarning?: string;
+  pageName?: string;
+  importSource?: "graph_api" | "og_scrape" | "manual";
+  /** [DIAGNOSTICO — 2026-11-30] Huella de la lectura por Graph:
+   * que token leyo el post, quien es el autor y si el archivo de
+   * video llego. Se muestra bajo la vista previa. */
+  importDiag?: string;
+}
+
+function normalizeUrl(url: string): string {
+  return url.trim().match(/^https?:\/\//i) ? url.trim() : `https://${url.trim()}`;
+}
+
+function nombreSitio(url: string): string | undefined {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./i, "");
+    const partes = host.split(".").filter(Boolean);
+    const prefijos = new Set(["m", "mx", "es", "app", "web", "blog"]);
+    while (partes.length > 2 && prefijos.has(partes[0])) partes.shift();
+    const nombre = partes[0] ?? "";
+    return nombre ? nombre.charAt(0).toUpperCase() + nombre.slice(1) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function buildFacebookManualHint(url: string, connected: boolean): { caption: string; warning: string } {
+  const page = extractFacebookPageName(url);
+  const pageLabel = page ? ` de ${page}` : "";
+  if (!connected) {
+    return {
+      caption: "",
+      warning: `Facebook bloquea la lectura sin cuenta conectada${pageLabel}. Conecta tu Fan Page en Configuración → Redes, o pega el texto y sube la imagen manualmente.`,
+    };
+  }
+  return {
+    caption: "",
+    warning: `No pudimos leer este post${pageLabel}. Usa el link directo del post (facebook.com/TuPagina/posts/…) o el botón Compartir → Copiar enlace.`,
+  };
+}
+
+function buildPartialWarning(platform: SourcePlatform, pageName?: string, missing: "image" | "text" | "both" = "image"): string {
+  if (platform === "facebook") {
+    const pageLabel = pageName ? ` de ${pageName}` : "";
+    if (missing === "image") return `Texto importado${pageLabel}. Falta la imagen — conecta Facebook o súbela manualmente.`;
+    if (missing === "text") return `Imagen importada${pageLabel}. Falta el texto — pégalo abajo.`;
+    return `Facebook no devolvió el contenido completo${pageLabel}.`;
+  }
+  return "No pudimos extraer todo el contenido del enlace.";
+}
+
+export async function fetchMetadataFromLink(
+  url: string,
+  options: FetchMetadataOptions = {},
+): Promise<SourceMetadata> {
+  if (isFacebookAdCode(url)) {
+    throw new Error(
+      "Eso es un código fbadcode de anuncio colaborativo de Meta, no un link público. En el post de Facebook usa Compartir → Copiar enlace y pega esa URL aquí.",
+    );
+  }
+
+  const normalized = normalizeUrl(url);
+  const platform = detectPlatform(normalized);
+  if (!platform) throw new Error("Eso no parece un link válido.");
+
+  const isVideo =
+    platform === "tiktok" ||
+    platform === "youtube" ||
+    normalized.includes("/reel") ||
+    normalized.includes("/shorts") ||
+    normalized.includes("/share/v/");
+
+  let resolvedPageName =
+    platform === "facebook"
+      ? extractFacebookPageName(normalized)
+      : platform === "web"
+        ? nombreSitio(normalized)
+        : undefined;
+  const base = (): Omit<SourceMetadata, "originalCaption" | "mediaUrl" | "fetchedFromLink"> => ({
+    platform,
+    url: normalized,
+    mediaType: isVideo ? "video" : "imagen",
+    title: undefined,
+    pageName: resolvedPageName,
+  });
+
+  let graphDiag: string | undefined;
+  let graphHuella: string | undefined;
+
+  // Facebook con cuenta conectada → Graph API (mock listo para producción)
+  if (
+    platform === "facebook" &&
+    options.facebookConnected &&
+    options.facebookPageName &&
+    options.facebookToken
+  ) {
+    try {
+      const graph = await fetchFacebookPostContent({
+        data: {
+          url: normalized,
+          pageName: options.facebookPageName,
+          // La sesión manda: el servidor descifra y usa el token REAL de Facebook.
+          // accessToken (placeholder del cliente) solo queda para el modo demo.
+          token: getSessionToken() ?? undefined,
+          accessToken: options.facebookToken,
+        },
+      });
+      graphHuella = (graph as { huella?: string }).huella;
+
+      if (graph.ok && graph.videoUrl) {
+        return {
+          ...base(),
+          url: graph.finalUrl,
+          originalCaption: graph.caption ?? "",
+          mediaUrl: graph.videoUrl,
+          mediaType: "video",
+          coverUrl: graph.imageUrl || undefined,
+          fetchedFromLink: true,
+          needsManualInput: false,
+          pageName: graph.pageName ?? resolvedPageName,
+          title: graph.title,
+          linkDescription: graph.caption,
+          importSource: "graph_api",
+          importDiag: (graph as { huella?: string }).huella,
+        };
+      }
+
+      if (graph.ok && graph.caption && graph.imageUrl) {
+        return {
+          ...base(),
+          url: graph.finalUrl,
+          originalCaption: graph.caption,
+          mediaUrl: graph.imageUrl,
+          // [MODELO LINK — 2026-11-29] mediaType describe el medio que SI
+          // se capturo, no el formato del post original: si solo llego la
+          // portada de un Reel, lo capturado es una IMAGEN y el video vive
+          // en el link (la difusion lleva el link, como en WhatsApp).
+          mediaType: "imagen",
+          fetchedFromLink: true,
+          needsManualInput: false,
+          pageName: graph.pageName ?? resolvedPageName,
+          title: graph.title,
+          linkDescription: graph.caption,
+          importSource: "graph_api",
+          importDiag: (graph as { huella?: string }).huella,
+        };
+      }
+
+      if (graph.ok && graph.caption) {
+        return {
+          ...base(),
+          url: graph.finalUrl,
+          originalCaption: graph.caption,
+          mediaUrl: graph.imageUrl || "",
+          fetchedFromLink: true,
+          needsManualInput: !graph.imageUrl,
+          fetchWarning:
+            (graph as { diag?: string }).diag ??
+            buildPartialWarning("facebook", graph.pageName ?? resolvedPageName, "image"),
+          pageName: graph.pageName ?? resolvedPageName,
+          title: graph.title,
+          linkDescription: graph.caption,
+          importSource: "graph_api",
+          importDiag: (graph as { huella?: string }).huella,
+        };
+      }
+      if (!graph.ok) {
+        graphDiag = (graph as { diag?: string; error?: string }).diag ?? graph.error;
+        graphHuella = (graph as { huella?: string }).huella;
+      }
+    } catch {
+      /* fallback a OG */
+    }
+  }
+
+  try {
+    const result = await scrapeLinkOgTags({ data: { url: normalized } });
+
+    if (!result.ok) {
+      if (platform === "facebook") {
+        const hint = buildFacebookManualHint(normalized, !!options.facebookConnected);
+        return {
+          ...base(),
+          originalCaption: hint.caption,
+          mediaUrl: "",
+          fetchedFromLink: false,
+          needsManualInput: true,
+          fetchWarning: hint.warning,
+          importSource: "manual",
+        };
+      }
+      throw new Error(result.error ?? "No se pudo leer el enlace");
+    }
+
+    const { og } = result;
+    const caption = pickCaption(og);
+    const linkTitle = og.title?.trim();
+    const linkDescription = og.description?.trim();
+    let image = sanitizeMediaUrl(og.image);
+    const video = sanitizeMediaUrl(og.video);
+    const useful = isUsefulOg(og);
+
+    if (platform === "facebook" && caption) {
+      const enriched = enrichFacebookMedia(caption, image, resolvedPageName);
+      image = enriched.mediaUrl;
+      if (enriched.pageName) resolvedPageName = enriched.pageName;
+    }
+
+    if (platform === "facebook" && (!useful || isLoginWallText(og.title, og.description))) {
+      const hint = buildFacebookManualHint(normalized, !!options.facebookConnected);
+      return {
+        ...base(),
+        originalCaption: hint.caption,
+        mediaUrl: "",
+        fetchedFromLink: false,
+        needsManualInput: true,
+        fetchWarning: hint.warning,
+        title: resolvedPageName ? `Publicación ${resolvedPageName}` : undefined,
+        importSource: "manual",
+      };
+    }
+
+    if (!useful && !image && !video) {
+      if (platform === "facebook") {
+        const hint = buildFacebookManualHint(normalized, !!options.facebookConnected);
+        return {
+          ...base(),
+          originalCaption: hint.caption,
+          mediaUrl: "",
+          fetchedFromLink: false,
+          needsManualInput: true,
+          fetchWarning: hint.warning,
+          importSource: "manual",
+        };
+      }
+      throw new Error("El enlace no devolvió texto ni imagen.");
+    }
+
+    const hasAll = !!caption && !!(image || video);
+    const previewTitle =
+      linkTitle && !isLoginWallText(linkTitle)
+        ? linkTitle
+        : resolvedPageName
+          ? `Publicación de ${resolvedPageName}`
+          : SOURCE_LABELS[platform];
+    const previewDescription =
+      linkDescription && !isLoginWallText(linkDescription)
+        ? linkDescription
+        : caption || undefined;
+
+    return {
+      ...base(),
+      originalCaption: caption || previewDescription || (resolvedPageName ? `Contenido de ${resolvedPageName}` : ""),
+      mediaUrl: video || image,
+      // [MODELO LINK — 2026-11-29] Sin og:video no hay archivo: en
+      // Facebook lo capturado es la portada (imagen) y el video vive en
+      // el link; etiquetarlo "video" era la mentira que vestia una foto
+      // con un reproductor negro.
+      mediaType: video ? "video" : isVideo && platform !== "facebook" ? "video" : "imagen",
+      coverUrl: video ? image : undefined,
+      fetchedFromLink: useful,
+      needsManualInput: !hasAll,
+      fetchWarning: !hasAll
+        ? !image && !video && graphDiag
+          ? graphDiag
+          : buildPartialWarning(platform, resolvedPageName, !caption ? "text" : "image")
+        : undefined,
+      title: platform === "youtube" ? (previewTitle ?? caption).slice(0, 70) : previewTitle,
+      linkDescription: previewDescription,
+      importSource: "og_scrape",
+      importDiag: graphHuella,
+    };
+  } catch {
+    if (platform === "facebook") {
+      const hint = buildFacebookManualHint(normalized, !!options.facebookConnected);
+      return {
+        ...base(),
+        originalCaption: hint.caption,
+        mediaUrl: "",
+        fetchedFromLink: false,
+        needsManualInput: true,
+        fetchWarning: hint.warning,
+        importSource: "manual",
+      };
+    }
+    throw new Error("No se pudo leer el enlace. Verifica que sea público.");
+  }
+}

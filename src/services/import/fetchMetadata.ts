@@ -107,6 +107,24 @@ function buildPartialWarning(platform: SourcePlatform, pageName?: string, missin
   return "No pudimos extraer todo el contenido del enlace.";
 }
 
+// [VIDEO REAL O IMAGEN — 2026-12-01] og:video no siempre es un
+// archivo: en YouTube es la direccion del reproductor embebido
+// (una pagina HTML), y tratarla como video entrego ese HTML a
+// las redes como si fuera un MP4 — Facebook: «problem with your
+// video file», Instagram: proceso que nunca termina, YouTube:
+// subida aceptada que no es video y no se ve. Solo cuenta como
+// video una URL de ARCHIVO directo (.mp4/.mov/.m4v/.webm); si
+// no hay archivo, lo capturado es la imagen y el motor genera
+// el video desde ella (la regla universal de los links).
+function esArchivoVideoDirecto(u: string | undefined): boolean {
+  if (!u) return false;
+  try {
+    return /\.(mp4|mov|m4v|webm)$/i.test(new URL(u).pathname);
+  } catch {
+    return false;
+  }
+}
+
 export async function fetchMetadataFromLink(
   url: string,
   options: FetchMetadataOptions = {},
@@ -255,7 +273,8 @@ export async function fetchMetadataFromLink(
     const linkTitle = og.title?.trim();
     const linkDescription = og.description?.trim();
     let image = sanitizeMediaUrl(og.image);
-    const video = sanitizeMediaUrl(og.video);
+    const videoCrudo = sanitizeMediaUrl(og.video);
+    const video = esArchivoVideoDirecto(videoCrudo) ? videoCrudo : undefined;
     const useful = isUsefulOg(og);
 
     if (platform === "facebook" && caption) {
@@ -314,7 +333,11 @@ export async function fetchMetadataFromLink(
       // Facebook lo capturado es la portada (imagen) y el video vive en
       // el link; etiquetarlo "video" era la mentira que vestia una foto
       // con un reproductor negro.
-      mediaType: video ? "video" : isVideo && platform !== "facebook" ? "video" : "imagen",
+      // [VIDEO REAL O IMAGEN — 2026-12-01] Sin archivo de video
+      // real, lo capturado es la IMAGEN aunque el link sea de un
+      // video (YouTube no entrega su archivo a nadie): la etiqueta
+      // sale de lo capturado, no de la forma del link.
+      mediaType: video ? "video" : "imagen",
       coverUrl: video ? image : undefined,
       fetchedFromLink: useful,
       needsManualInput: !hasAll,
