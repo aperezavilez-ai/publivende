@@ -101,6 +101,7 @@ function Programacion() {
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [cancelandoId, setCancelandoId] = useState<string | null>(null);
+  const [cliente, setCliente] = useState<string>("todos");
 
   const cargar = useCallback(async () => {
     const token = getSessionToken();
@@ -150,6 +151,18 @@ function Programacion() {
     [cargar],
   );
 
+  // [POR CLIENTE — 2026-12-03] En vista de administrador el tablero se
+  // filtra por cliente con una lista desplegable: cada cliente con su
+  // programa, sin revolver las publicaciones de todos en un solo apartado.
+  const clientes = tablero
+    ? [...new Set([...tablero.porSalir, ...tablero.errores, ...tablero.publicados].map((i) => i.dueno).filter((d): d is string => !!d))].sort()
+    : [];
+  const delCliente = (items: TableroItem[]) =>
+    cliente === "todos" ? items : items.filter((i) => i.dueno === cliente);
+  const porSalir = tablero ? delCliente(tablero.porSalir) : [];
+  const conErrores = tablero ? delCliente(tablero.errores) : [];
+  const publicados = tablero ? delCliente(tablero.publicados) : [];
+
   return (
     <div className="mx-auto max-w-4xl px-4 py-6 space-y-5">
       <div className="flex items-start justify-between gap-3">
@@ -183,15 +196,31 @@ function Programacion() {
 
       {tablero && (
         <>
+          {tablero.esAdmin && clientes.length > 1 && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="filtro-cliente" className="text-sm font-medium text-foreground">Cliente:</label>
+              <select
+                id="filtro-cliente"
+                value={cliente}
+                onChange={(e) => setCliente(e.target.value)}
+                className="h-9 rounded-md border bg-background px-2 text-sm"
+              >
+                <option value="todos">Todos los clientes</option>
+                {clientes.map((c) => (
+                  <option key={c} value={c}>{c}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <Card className="p-4">
             <h2 className="font-semibold text-foreground flex items-center gap-2">
-              <CalendarClock className="w-4 h-4 text-primary" /> Por salir ({tablero.porSalir.length})
+              <CalendarClock className="w-4 h-4 text-primary" /> Por salir ({porSalir.length})
             </h2>
-            {tablero.porSalir.length === 0 ? (
+            {porSalir.length === 0 ? (
               <p className="text-sm text-muted-foreground mt-2">Nada programado por salir. Lo que programes en la Cabina aparecerá aquí con su hora.</p>
             ) : (
               <div className="mt-1">
-                {tablero.porSalir.map((item) => (
+                {porSalir.map((item) => (
                   <Fila key={item.id} item={item} onCancel={cancelar} cancelando={cancelandoId === item.id} />
                 ))}
               </div>
@@ -200,13 +229,13 @@ function Programacion() {
 
           <Card className="p-4">
             <h2 className="font-semibold text-foreground flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 text-destructive" /> Con errores ({tablero.errores.length})
+              <AlertTriangle className="w-4 h-4 text-destructive" /> Con errores ({conErrores.length})
             </h2>
-            {tablero.errores.length === 0 ? (
+            {conErrores.length === 0 ? (
               <p className="text-sm text-muted-foreground mt-2">Ninguna publicación en error. Si una falla tras sus reintentos, aquí saldrá con la causa.</p>
             ) : (
               <div className="mt-1">
-                {tablero.errores.map((item) => (
+                {conErrores.map((item) => (
                   <Fila key={item.id} item={item} />
                 ))}
               </div>
@@ -215,13 +244,13 @@ function Programacion() {
 
           <Card className="p-4">
             <h2 className="font-semibold text-foreground flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-primary" /> Publicados — últimos 7 días ({tablero.publicados.length})
+              <CheckCircle2 className="w-4 h-4 text-primary" /> Publicados — últimos 7 días ({publicados.length})
             </h2>
-            {tablero.publicados.length === 0 ? (
+            {publicados.length === 0 ? (
               <p className="text-sm text-muted-foreground mt-2">Aún nada publicado en los últimos 7 días por esta vía. El detalle de alcance está en Métricas.</p>
             ) : (
               <div className="mt-1">
-                {tablero.publicados.map((item) => (
+                {publicados.map((item) => (
                   <Fila key={item.id} item={item} />
                 ))}
               </div>

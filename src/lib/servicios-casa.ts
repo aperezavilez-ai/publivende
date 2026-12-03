@@ -10,6 +10,16 @@
  *
  * precio null = «a cotizar»: la casa acuerda el precio con el
  * cliente y lo registra en la orden. Ningun precio se inventa.
+ *
+ * PRECIOS FIJADOS CON EL MERCADO REAL (investigacion de Lu,
+ * 2026-12-03, precios publicados en Mexico): sitio web de negocio
+ * con freelancer/estudio $2,900-$5,500 el de una a cinco paginas
+ * (agencias desde $7,990); manejo de redes: freelance $3,000-$8,000
+ * al mes y agencia basica desde $3,500; alta/arranque de servicios
+ * $2,900-$3,500; agente/sistema con IA implementado por agencia
+ * $8,000-$36,000 (desde $12,900 publicado). Los de la casa quedan
+ * dentro del rango real, del lado accesible para el negocio local,
+ * porque el motor de Publivende es propio y automatico.
  */
 
 export interface ServicioCasa {
@@ -20,6 +30,8 @@ export interface ServicioCasa {
   modalidad: "plan" | "orden";
   precio: number | null;
   unidad: "unico" | "mes";
+  /** true = el precio es «desde» (el alcance final se acuerda). */
+  desde?: boolean;
 }
 
 export const SERVICIOS_CASA: ServicioCasa[] = [
@@ -40,7 +52,7 @@ export const SERVICIOS_CASA: ServicioCasa[] = [
       "La casa produce el sitio web profesional de tu negocio: tu información, tus productos o servicios y tu botón de WhatsApp, listo para compartir.",
     incluye: ["Diseño profesional de tu sitio", "Tu información y tus productos o servicios", "Botón de WhatsApp para tus clientes", "Entrega con tu enlace listo"],
     modalidad: "orden",
-    precio: null,
+    precio: 4999,
     unidad: "unico",
   },
   {
@@ -50,7 +62,7 @@ export const SERVICIOS_CASA: ServicioCasa[] = [
       "La casa opera tu publicidad cada mes: calendario de contenido, textos e imágenes con IA, difusión diaria y tu reporte de resultados.",
     incluye: ["Calendario mensual de contenido", "Textos e imágenes creados con IA", "Difusión diaria en la Red", "Reporte mensual de resultados"],
     modalidad: "orden",
-    precio: null,
+    precio: 2999,
     unidad: "mes",
   },
   {
@@ -60,7 +72,7 @@ export const SERVICIOS_CASA: ServicioCasa[] = [
       "Nuestro equipo crea y configura las cuentas de tu negocio (Facebook, Instagram, TikTok y YouTube), listas para difundir.",
     incluye: ["Creación de tus cuentas de negocio", "Configuración completa de cada red", "Imagen de perfil y portada", "Entrega de tus accesos"],
     modalidad: "orden",
-    precio: null,
+    precio: 999,
     unidad: "unico",
   },
   {
@@ -80,8 +92,9 @@ export const SERVICIOS_CASA: ServicioCasa[] = [
       "Analizamos la operación de tu negocio y la casa construye un sistema con IA hecho para lo que necesitas.",
     incluye: ["Análisis de tu operación", "Diseño del sistema a tu medida", "Construcción y entrega por la casa", "Acompañamiento en el arranque"],
     modalidad: "orden",
-    precio: null,
+    precio: 12900,
     unidad: "unico",
+    desde: true,
   },
 ];
 

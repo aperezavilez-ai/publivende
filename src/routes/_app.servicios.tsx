@@ -37,7 +37,7 @@ const ESTADO_LABEL: Record<OrdenVista["estado"], string> = {
 function precioTexto(s: ServicioCasa): string {
   if (s.precio === null) return "A cotizar";
   if (s.precio === 0) return s.modalidad === "plan" ? "Desde el plan Gratis" : "Gratis";
-  return `$${s.precio.toLocaleString("es-MX")} MXN${s.unidad === "mes" ? " / mes" : ""}`;
+  return `${s.desde ? "Desde " : ""}$${s.precio.toLocaleString("es-MX")} MXN${s.unidad === "mes" ? " / mes" : ""}`;
 }
 
 function fechaCorta(iso: string): string {
