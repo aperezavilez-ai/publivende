@@ -1,7 +1,7 @@
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Calendar, BarChart3, Settings, LogOut,
-  FolderOpen, Menu, Briefcase,
+  FolderOpen, Menu, Briefcase, Sparkles,
   Radio, Layers, Rocket, AlertTriangle, PlugZap,
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
@@ -19,6 +19,7 @@ const CLIENT_NAV = [
   { to: "/dashboard", label: "Cabina de Difusión", icon: Radio },
   { to: "/programacion", label: "Programación", icon: Calendar },
   { to: "/servicios", label: "Servicios", icon: Briefcase },
+  { to: "/prompts", label: "Prompts", icon: Sparkles },
   { to: "/resultados", label: "Métricas", icon: BarChart3 },
   { to: "/configuracion", label: "Mi Plan & Saldo", icon: Settings },
 ] as const;

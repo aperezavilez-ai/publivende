@@ -24,6 +24,7 @@ import { Route as AppDashboardRouteImport } from './routes/_app.dashboard'
 import { Route as AppDistribuirRouteImport } from './routes/_app.distribuir'
 import { Route as AppPlataformaRouteImport } from './routes/_app.plataforma'
 import { Route as AppProgramacionRouteImport } from './routes/_app.programacion'
+import { Route as AppPromptsRouteImport } from './routes/_app.prompts'
 import { Route as AppPublicarRouteImport } from './routes/_app.publicar'
 import { Route as AppRedRouteImport } from './routes/_app.red'
 import { Route as AppResultadosRouteImport } from './routes/_app.resultados'
@@ -118,6 +119,11 @@ const AppPlataformaRoute = AppPlataformaRouteImport.update({
 const AppProgramacionRoute = AppProgramacionRouteImport.update({
   id: '/programacion',
   path: '/programacion',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppPromptsRoute = AppPromptsRouteImport.update({
+  id: '/prompts',
+  path: '/prompts',
   getParentRoute: () => AppRoute,
 } as any)
 const AppPublicarRoute = AppPublicarRouteImport.update({
@@ -242,6 +248,7 @@ export interface FileRoutesByFullPath {
   '/distribuir': typeof AppDistribuirRoute
   '/plataforma': typeof AppPlataformaRoute
   '/programacion': typeof AppProgramacionRoute
+  '/prompts': typeof AppPromptsRoute
   '/publicar': typeof AppPublicarRoute
   '/red': typeof AppRedRoute
   '/resultados': typeof AppResultadosRoute
@@ -279,6 +286,7 @@ export interface FileRoutesByTo {
   '/distribuir': typeof AppDistribuirRoute
   '/plataforma': typeof AppPlataformaRoute
   '/programacion': typeof AppProgramacionRoute
+  '/prompts': typeof AppPromptsRoute
   '/publicar': typeof AppPublicarRoute
   '/red': typeof AppRedRoute
   '/resultados': typeof AppResultadosRoute
@@ -318,6 +326,7 @@ export interface FileRoutesById {
   '/_app/distribuir': typeof AppDistribuirRoute
   '/_app/plataforma': typeof AppPlataformaRoute
   '/_app/programacion': typeof AppProgramacionRoute
+  '/_app/prompts': typeof AppPromptsRoute
   '/_app/publicar': typeof AppPublicarRoute
   '/_app/red': typeof AppRedRoute
   '/_app/resultados': typeof AppResultadosRoute
@@ -357,6 +366,7 @@ export interface FileRouteTypes {
     | '/distribuir'
     | '/plataforma'
     | '/programacion'
+    | '/prompts'
     | '/publicar'
     | '/red'
     | '/resultados'
@@ -394,6 +404,7 @@ export interface FileRouteTypes {
     | '/distribuir'
     | '/plataforma'
     | '/programacion'
+    | '/prompts'
     | '/publicar'
     | '/red'
     | '/resultados'
@@ -432,6 +443,7 @@ export interface FileRouteTypes {
     | '/_app/distribuir'
     | '/_app/plataforma'
     | '/_app/programacion'
+    | '/_app/prompts'
     | '/_app/publicar'
     | '/_app/red'
     | '/_app/resultados'
@@ -586,6 +598,13 @@ declare module '@tanstack/react-router' {
       path: '/programacion'
       fullPath: '/programacion'
       preLoaderRoute: typeof AppProgramacionRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/_app/prompts': {
+      id: '/_app/prompts'
+      path: '/prompts'
+      fullPath: '/prompts'
+      preLoaderRoute: typeof AppPromptsRouteImport
       parentRoute: typeof AppRoute
     }
     '/_app/publicar': {
@@ -747,6 +766,7 @@ interface AppRouteChildren {
   AppDistribuirRoute: typeof AppDistribuirRoute
   AppPlataformaRoute: typeof AppPlataformaRoute
   AppProgramacionRoute: typeof AppProgramacionRoute
+  AppPromptsRoute: typeof AppPromptsRoute
   AppPublicarRoute: typeof AppPublicarRoute
   AppRedRoute: typeof AppRedRoute
   AppResultadosRoute: typeof AppResultadosRoute
@@ -762,6 +782,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppDistribuirRoute: AppDistribuirRoute,
   AppPlataformaRoute: AppPlataformaRoute,
   AppProgramacionRoute: AppProgramacionRoute,
+  AppPromptsRoute: AppPromptsRoute,
   AppPublicarRoute: AppPublicarRoute,
   AppRedRoute: AppRedRoute,
   AppResultadosRoute: AppResultadosRoute,
