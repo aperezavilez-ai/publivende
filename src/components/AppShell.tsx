@@ -1,7 +1,7 @@
 import { Link, useRouter, useRouterState } from "@tanstack/react-router";
 import {
   LayoutDashboard, Calendar, BarChart3, Settings, LogOut,
-  FolderOpen, Menu,
+  FolderOpen, Menu, Briefcase,
   Radio, Layers, Rocket, AlertTriangle, PlugZap,
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
@@ -18,6 +18,7 @@ import { isProductionModeClient } from "@/lib/production/session";
 const CLIENT_NAV = [
   { to: "/dashboard", label: "Cabina de Difusión", icon: Radio },
   { to: "/programacion", label: "Programación", icon: Calendar },
+  { to: "/servicios", label: "Servicios", icon: Briefcase },
   { to: "/resultados", label: "Métricas", icon: BarChart3 },
   { to: "/configuracion", label: "Mi Plan & Saldo", icon: Settings },
 ] as const;
@@ -25,6 +26,7 @@ const CLIENT_NAV = [
 const MOBILE_TABS = [
   { to: "/dashboard", label: "Cabina", icon: Radio },
   { to: "/programacion", label: "Programación", icon: Calendar },
+  { to: "/servicios", label: "Servicios", icon: Briefcase },
   { to: "/resultados", label: "Métricas", icon: BarChart3 },
   { to: "/configuracion", label: "Plan & Saldo", icon: Settings },
 ] as const;

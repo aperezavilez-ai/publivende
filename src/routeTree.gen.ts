@@ -27,6 +27,7 @@ import { Route as AppProgramacionRouteImport } from './routes/_app.programacion'
 import { Route as AppPublicarRouteImport } from './routes/_app.publicar'
 import { Route as AppRedRouteImport } from './routes/_app.red'
 import { Route as AppResultadosRouteImport } from './routes/_app.resultados'
+import { Route as AppServiciosRouteImport } from './routes/_app.servicios'
 import { Route as ApiReportePdfRouteImport } from './routes/api.reporte-pdf'
 import { Route as ConnectPartnerSlugRouteImport } from './routes/connect.$partnerSlug'
 import { Route as FacebookCallbackRouteImport } from './routes/facebook.callback'
@@ -134,6 +135,11 @@ const AppResultadosRoute = AppResultadosRouteImport.update({
   path: '/resultados',
   getParentRoute: () => AppRoute,
 } as any)
+const AppServiciosRoute = AppServiciosRouteImport.update({
+  id: '/servicios',
+  path: '/servicios',
+  getParentRoute: () => AppRoute,
+} as any)
 const ApiReportePdfRoute = ApiReportePdfRouteImport.update({
   id: '/api/reporte-pdf',
   path: '/api/reporte-pdf',
@@ -239,6 +245,7 @@ export interface FileRoutesByFullPath {
   '/publicar': typeof AppPublicarRoute
   '/red': typeof AppRedRoute
   '/resultados': typeof AppResultadosRoute
+  '/servicios': typeof AppServiciosRoute
   '/api/reporte-pdf': typeof ApiReportePdfRoute
   '/connect/$partnerSlug': typeof ConnectPartnerSlugRoute
   '/facebook/callback': typeof FacebookCallbackRoute
@@ -275,6 +282,7 @@ export interface FileRoutesByTo {
   '/publicar': typeof AppPublicarRoute
   '/red': typeof AppRedRoute
   '/resultados': typeof AppResultadosRoute
+  '/servicios': typeof AppServiciosRoute
   '/api/reporte-pdf': typeof ApiReportePdfRoute
   '/connect/$partnerSlug': typeof ConnectPartnerSlugRoute
   '/facebook/callback': typeof FacebookCallbackRoute
@@ -313,6 +321,7 @@ export interface FileRoutesById {
   '/_app/publicar': typeof AppPublicarRoute
   '/_app/red': typeof AppRedRoute
   '/_app/resultados': typeof AppResultadosRoute
+  '/_app/servicios': typeof AppServiciosRoute
   '/api/reporte-pdf': typeof ApiReportePdfRoute
   '/connect/$partnerSlug': typeof ConnectPartnerSlugRoute
   '/facebook/callback': typeof FacebookCallbackRoute
@@ -351,6 +360,7 @@ export interface FileRouteTypes {
     | '/publicar'
     | '/red'
     | '/resultados'
+    | '/servicios'
     | '/api/reporte-pdf'
     | '/connect/$partnerSlug'
     | '/facebook/callback'
@@ -387,6 +397,7 @@ export interface FileRouteTypes {
     | '/publicar'
     | '/red'
     | '/resultados'
+    | '/servicios'
     | '/api/reporte-pdf'
     | '/connect/$partnerSlug'
     | '/facebook/callback'
@@ -424,6 +435,7 @@ export interface FileRouteTypes {
     | '/_app/publicar'
     | '/_app/red'
     | '/_app/resultados'
+    | '/_app/servicios'
     | '/api/reporte-pdf'
     | '/connect/$partnerSlug'
     | '/facebook/callback'
@@ -597,6 +609,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppResultadosRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/servicios': {
+      id: '/_app/servicios'
+      path: '/servicios'
+      fullPath: '/servicios'
+      preLoaderRoute: typeof AppServiciosRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/api/reporte-pdf': {
       id: '/api/reporte-pdf'
       path: '/api/reporte-pdf'
@@ -731,6 +750,7 @@ interface AppRouteChildren {
   AppPublicarRoute: typeof AppPublicarRoute
   AppRedRoute: typeof AppRedRoute
   AppResultadosRoute: typeof AppResultadosRoute
+  AppServiciosRoute: typeof AppServiciosRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -745,6 +765,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppPublicarRoute: AppPublicarRoute,
   AppRedRoute: AppRedRoute,
   AppResultadosRoute: AppResultadosRoute,
+  AppServiciosRoute: AppServiciosRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

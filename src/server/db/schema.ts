@@ -313,6 +313,27 @@ export const boostRequests = pgTable(
   (t) => [uniqueIndex("boost_requests_post_idx").on(t.postId)],
 );
 
+export type OrdenServicioEstado = "solicitada" | "en_produccion" | "entregada" | "cancelada";
+
+/** [CASA PRODUCTORA — 2026-12-03] Órdenes de servicios de la casa:
+ * el cliente solicita desde el catálogo y sigue su orden en su panel;
+ * la casa (admin) la mueve de estado y registra precio y entrega. */
+export const ordenesServicio = pgTable("ordenes_servicio", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  servicio: text("servicio").notNull(),
+  estado: text("estado").$type<OrdenServicioEstado>().notNull().default("solicitada"),
+  notas: text("notas").notNull().default(""),
+  entrega: text("entrega").notNull().default(""),
+  precioAcordado: real("precio_acordado"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export type DbOrdenServicio = typeof ordenesServicio.$inferSelect;
+
 /** Métricas reales por publicación y red, leídas de las APIs de cada plataforma. */
 export const postMetrics = pgTable(
   "post_metrics",
