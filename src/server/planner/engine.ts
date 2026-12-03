@@ -786,7 +786,7 @@ export function copyEstructurado(opts: {
   return variantes[opts.indice % variantes.length];
 }
 
-async function buildCopy(opts: {
+export async function buildCopy(opts: {
   fuente: PlanFuente;
   nicho: NichoKey;
   fecha: Date;

@@ -44,6 +44,13 @@ export interface ScheduleMeta {
     fuente_url?: string;
     /** "ia" = copy generado con el motor de IA; "reglas" = plantilla. */
     fuente: "ia" | "reglas";
+    /** [FASE 4 — 2026-12-03] true = lo materializó solo el programa
+     * perpetuo de la casa (cron diario), no una orden en la Cabina. */
+    auto?: boolean;
+    /** [FASE 4 — 2026-12-03] Señal de demanda que alimentó el tema:
+     * "brave" = titulares reales recientes del nicho; "sin-senal" =
+     * el tema salió solo del catálogo (Brave no respondió). */
+    senal?: "brave" | "sin-senal";
     /** Alcance potencial estimado del nicho a ese nivel (banco de comunidades). */
     alcance_min: number;
     alcance_max: number;

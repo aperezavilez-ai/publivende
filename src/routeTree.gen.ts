@@ -30,6 +30,7 @@ import { Route as ConnectPartnerSlugRouteImport } from './routes/connect.$partne
 import { Route as FacebookCallbackRouteImport } from './routes/facebook.callback'
 import { Route as PSlugRouteImport } from './routes/p.$slug'
 import { Route as ApiCronBenchmarksRouteImport } from './routes/api.cron.benchmarks'
+import { Route as ApiCronCasaRouteImport } from './routes/api.cron.casa'
 import { Route as ApiCronDiscoveryRouteImport } from './routes/api.cron.discovery'
 import { Route as ApiCronPublishScheduledRouteImport } from './routes/api.cron.publish-scheduled'
 import { Route as ApiCronSyncMetricsRouteImport } from './routes/api.cron.sync-metrics'
@@ -146,6 +147,11 @@ const ApiCronBenchmarksRoute = ApiCronBenchmarksRouteImport.update({
   path: '/api/cron/benchmarks',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCronCasaRoute = ApiCronCasaRouteImport.update({
+  id: '/api/cron/casa',
+  path: '/api/cron/casa',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCronDiscoveryRoute = ApiCronDiscoveryRouteImport.update({
   id: '/api/cron/discovery',
   path: '/api/cron/discovery',
@@ -224,6 +230,7 @@ export interface FileRoutesByFullPath {
   '/facebook/callback': typeof FacebookCallbackRoute
   '/p/$slug': typeof PSlugRoute
   '/api/cron/benchmarks': typeof ApiCronBenchmarksRoute
+  '/api/cron/casa': typeof ApiCronCasaRoute
   '/api/cron/discovery': typeof ApiCronDiscoveryRoute
   '/api/cron/publish-scheduled': typeof ApiCronPublishScheduledRoute
   '/api/cron/sync-metrics': typeof ApiCronSyncMetricsRoute
@@ -257,6 +264,7 @@ export interface FileRoutesByTo {
   '/facebook/callback': typeof FacebookCallbackRoute
   '/p/$slug': typeof PSlugRoute
   '/api/cron/benchmarks': typeof ApiCronBenchmarksRoute
+  '/api/cron/casa': typeof ApiCronCasaRoute
   '/api/cron/discovery': typeof ApiCronDiscoveryRoute
   '/api/cron/publish-scheduled': typeof ApiCronPublishScheduledRoute
   '/api/cron/sync-metrics': typeof ApiCronSyncMetricsRoute
@@ -292,6 +300,7 @@ export interface FileRoutesById {
   '/facebook/callback': typeof FacebookCallbackRoute
   '/p/$slug': typeof PSlugRoute
   '/api/cron/benchmarks': typeof ApiCronBenchmarksRoute
+  '/api/cron/casa': typeof ApiCronCasaRoute
   '/api/cron/discovery': typeof ApiCronDiscoveryRoute
   '/api/cron/publish-scheduled': typeof ApiCronPublishScheduledRoute
   '/api/cron/sync-metrics': typeof ApiCronSyncMetricsRoute
@@ -327,6 +336,7 @@ export interface FileRouteTypes {
     | '/facebook/callback'
     | '/p/$slug'
     | '/api/cron/benchmarks'
+    | '/api/cron/casa'
     | '/api/cron/discovery'
     | '/api/cron/publish-scheduled'
     | '/api/cron/sync-metrics'
@@ -360,6 +370,7 @@ export interface FileRouteTypes {
     | '/facebook/callback'
     | '/p/$slug'
     | '/api/cron/benchmarks'
+    | '/api/cron/casa'
     | '/api/cron/discovery'
     | '/api/cron/publish-scheduled'
     | '/api/cron/sync-metrics'
@@ -394,6 +405,7 @@ export interface FileRouteTypes {
     | '/facebook/callback'
     | '/p/$slug'
     | '/api/cron/benchmarks'
+    | '/api/cron/casa'
     | '/api/cron/discovery'
     | '/api/cron/publish-scheduled'
     | '/api/cron/sync-metrics'
@@ -419,6 +431,7 @@ export interface RootRouteChildren {
   FacebookCallbackRoute: typeof FacebookCallbackRoute
   PSlugRoute: typeof PSlugRoute
   ApiCronBenchmarksRoute: typeof ApiCronBenchmarksRoute
+  ApiCronCasaRoute: typeof ApiCronCasaRoute
   ApiCronDiscoveryRoute: typeof ApiCronDiscoveryRoute
   ApiCronPublishScheduledRoute: typeof ApiCronPublishScheduledRoute
   ApiCronSyncMetricsRoute: typeof ApiCronSyncMetricsRoute
@@ -580,6 +593,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronBenchmarksRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/cron/casa': {
+      id: '/api/cron/casa'
+      path: '/api/cron/casa'
+      fullPath: '/api/cron/casa'
+      preLoaderRoute: typeof ApiCronCasaRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/cron/discovery': {
       id: '/api/cron/discovery'
       path: '/api/cron/discovery'
@@ -712,6 +732,7 @@ const rootRouteChildren: RootRouteChildren = {
   FacebookCallbackRoute: FacebookCallbackRoute,
   PSlugRoute: PSlugRoute,
   ApiCronBenchmarksRoute: ApiCronBenchmarksRoute,
+  ApiCronCasaRoute: ApiCronCasaRoute,
   ApiCronDiscoveryRoute: ApiCronDiscoveryRoute,
   ApiCronPublishScheduledRoute: ApiCronPublishScheduledRoute,
   ApiCronSyncMetricsRoute: ApiCronSyncMetricsRoute,
