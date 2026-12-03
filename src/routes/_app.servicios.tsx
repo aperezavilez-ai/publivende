@@ -162,6 +162,7 @@ function Servicios() {
                 </Button>
               )}
             </div>
+            {s.nota && <p className="text-[11px] text-muted-foreground leading-relaxed">{s.nota}</p>}
             {s.modalidad === "orden" && abierto === s.id && (
               <div className="space-y-2 border-t pt-3">
                 <Textarea

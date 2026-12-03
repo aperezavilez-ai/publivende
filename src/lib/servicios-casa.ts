@@ -20,6 +20,12 @@
  * $8,000-$36,000 (desde $12,900 publicado). Los de la casa quedan
  * dentro del rango real, del lado accesible para el negocio local,
  * porque el motor de Publivende es propio y automatico.
+ *
+ * COSTOS DE INFRAESTRUCTURA (regla de Luis, 2026-12-03): en el
+ * servicio de sitio web, el hospedaje (Vercel/Supabase) y el dominio
+ * del cliente corren POR CUENTA DEL CLIENTE, en sus propias
+ * cuentas: el precio de la casa es la produccion y la entrega, y
+ * el catalogo lo declara en la tarjeta del servicio.
  */
 
 export interface ServicioCasa {
@@ -32,6 +38,8 @@ export interface ServicioCasa {
   unidad: "unico" | "mes";
   /** true = el precio es «desde» (el alcance final se acuerda). */
   desde?: boolean;
+  /** Nota declarada en la tarjeta (costos que corren por el cliente). */
+  nota?: string;
 }
 
 export const SERVICIOS_CASA: ServicioCasa[] = [
@@ -54,6 +62,7 @@ export const SERVICIOS_CASA: ServicioCasa[] = [
     modalidad: "orden",
     precio: 4999,
     unidad: "unico",
+    nota: "El hospedaje (Vercel y Supabase) y tu dominio propio quedan en tus cuentas: esos costos los pagas tú directo a cada proveedor.",
   },
   {
     id: "manejo-redes",
