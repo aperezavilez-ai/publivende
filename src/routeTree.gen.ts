@@ -14,6 +14,7 @@ import { Route as AppRouteImport } from './routes/_app'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as PrivacidadRouteImport } from './routes/privacidad'
+import { Route as SitemapDotxmlRouteImport } from './routes/sitemap[.]xml'
 import { Route as TerminosRouteImport } from './routes/terminos'
 import { Route as AppBibliotecaRouteImport } from './routes/_app.biblioteca'
 import { Route as AppCalendarioRouteImport } from './routes/_app.calendario'
@@ -66,6 +67,11 @@ const OnboardingRoute = OnboardingRouteImport.update({
 const PrivacidadRoute = PrivacidadRouteImport.update({
   id: '/privacidad',
   path: '/privacidad',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SitemapDotxmlRoute = SitemapDotxmlRouteImport.update({
+  id: '/sitemap.xml',
+  path: '/sitemap.xml',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TerminosRoute = TerminosRouteImport.update({
@@ -220,6 +226,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/onboarding': typeof OnboardingRoute
   '/privacidad': typeof PrivacidadRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terminos': typeof TerminosRoute
   '/biblioteca': typeof AppBibliotecaRoute
   '/calendario': typeof AppCalendarioRoute
@@ -255,6 +262,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/onboarding': typeof OnboardingRoute
   '/privacidad': typeof PrivacidadRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terminos': typeof TerminosRoute
   '/biblioteca': typeof AppBibliotecaRoute
   '/calendario': typeof AppCalendarioRoute
@@ -292,6 +300,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/onboarding': typeof OnboardingRoute
   '/privacidad': typeof PrivacidadRoute
+  '/sitemap.xml': typeof SitemapDotxmlRoute
   '/terminos': typeof TerminosRoute
   '/_app/biblioteca': typeof AppBibliotecaRoute
   '/_app/calendario': typeof AppCalendarioRoute
@@ -329,6 +338,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/onboarding'
     | '/privacidad'
+    | '/sitemap.xml'
     | '/terminos'
     | '/biblioteca'
     | '/calendario'
@@ -364,6 +374,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/onboarding'
     | '/privacidad'
+    | '/sitemap.xml'
     | '/terminos'
     | '/biblioteca'
     | '/calendario'
@@ -400,6 +411,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/onboarding'
     | '/privacidad'
+    | '/sitemap.xml'
     | '/terminos'
     | '/_app/biblioteca'
     | '/_app/calendario'
@@ -437,6 +449,7 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRoute
   OnboardingRoute: typeof OnboardingRoute
   PrivacidadRoute: typeof PrivacidadRoute
+  SitemapDotxmlRoute: typeof SitemapDotxmlRoute
   TerminosRoute: typeof TerminosRoute
   ApiReportePdfRoute: typeof ApiReportePdfRoute
   ConnectPartnerSlugRoute: typeof ConnectPartnerSlugRoute
@@ -491,6 +504,13 @@ declare module '@tanstack/react-router' {
       path: '/privacidad'
       fullPath: '/privacidad'
       preLoaderRoute: typeof PrivacidadRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/sitemap.xml': {
+      id: '/sitemap.xml'
+      path: '/sitemap.xml'
+      fullPath: '/sitemap.xml'
+      preLoaderRoute: typeof SitemapDotxmlRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/terminos': {
@@ -747,6 +767,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRoute,
   OnboardingRoute: OnboardingRoute,
   PrivacidadRoute: PrivacidadRoute,
+  SitemapDotxmlRoute: SitemapDotxmlRoute,
   TerminosRoute: TerminosRoute,
   ApiReportePdfRoute: ApiReportePdfRoute,
   ConnectPartnerSlugRoute: ConnectPartnerSlugRoute,

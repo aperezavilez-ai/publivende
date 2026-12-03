@@ -25,7 +25,6 @@ Disallow: /coach
 Disallow: /distribuir
 Disallow: /api/
 Disallow: /connect/
-Disallow: /p/
 Disallow: /tienda/
 
 Sitemap: https://publivende.mx/sitemap.xml

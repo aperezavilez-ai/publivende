@@ -3,11 +3,48 @@ import { useEffect, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { RED_LABELS } from "@/lib/redes";
-import { resolveTrackingPost } from "@/lib/api/tracking.functions";
+import { resolveTrackingPost, getTrackingPostMeta } from "@/lib/api/tracking.functions";
 import { MessageCircle, ExternalLink, Loader2 } from "lucide-react";
 import type { Red } from "@/lib/mock/types";
 
 export const Route = createFileRoute("/p/$slug")({
+  // La meta sale del loader (servidor): cada publicacion trae su
+  // titulo, su descripcion y su imagen en el HTML inicial, para que
+  // Google la posicione y las redes armen su caratula. El clic se
+  // registra aparte, en el efecto del componente, como siempre.
+  loader: async ({ params }) => {
+    try {
+      return await getTrackingPostMeta({ data: { slug: params.slug } });
+    } catch {
+      return { ok: false as const };
+    }
+  },
+  head: ({ loaderData, params }) => {
+    const url = `https://publivende.mx/p/${params.slug}`;
+    if (!loaderData?.ok) {
+      return {
+        meta: [
+          { title: "Publicación — PubliVende" },
+          { name: "description", content: "Publicación difundida con PubliVende." },
+          { property: "og:type", content: "article" },
+          { property: "og:url", content: url },
+        ],
+      };
+    }
+    return {
+      meta: [
+        { title: loaderData.titulo },
+        { name: "description", content: loaderData.descripcion },
+        { property: "og:type", content: "article" },
+        { property: "og:url", content: url },
+        { property: "og:title", content: loaderData.titulo },
+        { property: "og:description", content: loaderData.descripcion },
+        ...(loaderData.imagen ? [{ property: "og:image", content: loaderData.imagen }] : []),
+        { name: "twitter:card", content: "summary_large_image" },
+      ],
+      links: [{ rel: "canonical", href: url }],
+    };
+  },
   component: PublicacionPage,
 });
 
@@ -57,12 +94,21 @@ function PublicacionPage() {
 
   const { post, owner } = data;
   // El mensaje lleva el link /p/<slug> y la ref: el webhook de WhatsApp
-  // atribuye el lead a este post (resolvePostFromTextServer).
-  const waLink = owner
-    ? `https://wa.me/${(owner.codigo_pais + owner.celular).replace(/\D/g, "")}?text=${encodeURIComponent(
-        `Hola! Vi tu publicación /p/${post.tracking_slug} (ref: ${post.tracking_slug})`,
-      )}`
-    : null;
+  // atribuye el lead a este post (resolvePostFromTextServer). Esa
+  // atribucion SOLO ocurre si el mensaje llega al numero API de
+  // PubliVende: por eso el boton apunta ahi cuando el numero API esta
+  // conectado (wa_destino "api"). Si no lo esta, cae al celular del
+  // dueno y el lead se atiende a mano, sin atribucion automatica.
+  const textoWa = encodeURIComponent(
+    `Hola! Vi tu publicación /p/${post.tracking_slug} (ref: ${post.tracking_slug})`,
+  );
+  const waLink =
+    data.wa_destino === "api" && data.wa_api
+      ? `https://wa.me/${data.wa_api}?text=${textoWa}`
+      : owner
+        ? `https://wa.me/${(owner.codigo_pais + owner.celular).replace(/\D/g, "")}?text=${textoWa}`
+        : null;
+  const esVideo = !!post.media_url && /\.(mp4|mov|m4v|webm)(\?|#|$)/i.test(post.media_url);
 
   return (
     <div className="min-h-screen bg-background">
@@ -75,9 +121,17 @@ function PublicacionPage() {
       </header>
 
       <main className="max-w-2xl mx-auto p-4 space-y-4">
-        {post.media_url && (
-          <img src={post.media_url} alt="" className="w-full rounded-xl object-cover max-h-[420px] bg-muted" />
-        )}
+        {post.media_url &&
+          (esVideo ? (
+            <video
+              src={post.media_url}
+              controls
+              playsInline
+              className="w-full rounded-xl max-h-[420px] bg-muted"
+            />
+          ) : (
+            <img src={post.media_url} alt="" className="w-full rounded-xl object-cover max-h-[420px] bg-muted" />
+          ))}
         <Card className="p-5 space-y-3">
           <p className="whitespace-pre-wrap text-sm leading-relaxed">{post.copy}</p>
           <div className="flex flex-wrap gap-1.5">
@@ -98,12 +152,20 @@ function PublicacionPage() {
         </Card>
 
         {waLink && (
-          <Button asChild className="w-full bg-[#25D366] hover:bg-[#20bd5a] text-white border-0 h-12 gap-2">
-            <a href={waLink} target="_blank" rel="noreferrer">
-              <MessageCircle className="w-5 h-5" />
-              Preguntar por WhatsApp
-            </a>
-          </Button>
+          <div className="space-y-1.5">
+            <Button asChild className="w-full bg-[#25D366] hover:bg-[#20bd5a] text-white border-0 h-12 gap-2">
+              <a href={waLink} target="_blank" rel="noreferrer">
+                <MessageCircle className="w-5 h-5" />
+                Preguntar por WhatsApp
+              </a>
+            </Button>
+            {data.wa_destino === "api" && (
+              <p className="text-[11px] text-muted-foreground text-center">
+                Tu mensaje llega al WhatsApp de PubliVende y queda registrado para{" "}
+                {owner?.nombre_negocio ?? "el negocio"}.
+              </p>
+            )}
+          </div>
         )}
 
         {post.hashtags_virales && post.hashtags_virales.length > 0 && (
