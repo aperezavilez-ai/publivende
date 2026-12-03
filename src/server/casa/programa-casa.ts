@@ -27,6 +27,13 @@ import type { Red } from "@/lib/mock/types";
  *   misma via que usa la Cabina. Si un dia no hay imagen, el post
  *   sale solo en Facebook como texto — declarado en el resultado,
  *   jamas fingido.
+ * - El contenido NUNCA se repite tal cual (orden de Luis,
+ *   2026-12-03): ademas del nicho, cada dia rota un PILAR —
+ *   consejo de publicidad para el giro, venta de las ventajas de
+ *   PubliVende y la guia de lo que el usuario deberia hacer — y la
+ *   palabra del giro tambien rota. Nicho x pilar x palabra hacen
+ *   que el tema de cada dia sea distinto y la IA redacte fresco
+ *   sobre ese tema, no una plantilla reciclada.
  * - Idempotente: un dia ya cubierto por un post auto vivo no se
  *   duplica; si el cron se salta un dia, la ventana de 7 dias lo
  *   repone solo.
@@ -73,6 +80,22 @@ export function semanaDelMes(dia: string): number {
 }
 
 /**
+ * El pilar de contenido de un dia: rotacion de 3 para que el
+ * mensaje de la casa cambie de verdad cada dia (orden de Luis,
+ * 2026-12-03: diario, automatico y cambiando la informacion —
+ * consejos de publicidad enfocados a PubliVende y lo que los
+ * usuarios deberian hacer).
+ * - consejo: un consejo de publicidad accionable para el giro.
+ * - venta: las ventajas concretas de PubliVende para ese giro.
+ * - prueba: la guia paso a paso de lo que el usuario deberia hacer.
+ */
+export type PilarCasa = "consejo" | "venta" | "prueba";
+export const PILARES_CASA: PilarCasa[] = ["consejo", "venta", "prueba"];
+export function pilarDelDia(dia: string): PilarCasa {
+  return PILARES_CASA[((numeroDia(dia) % 3) + 3) % 3];
+}
+
+/**
  * Senal de demanda del nicho (patron last30days con lo que
  * produccion ya tiene: Brave). Devuelve hasta 2 titulares reales
  * recientes; ante cualquier fallo devuelve lista vacia y el tema
@@ -100,14 +123,32 @@ async function senalDemanda(nicho: NichoKey): Promise<{ titulares: string[]; fue
   }
 }
 
-/** Tema del dia para un nicho: giro + palabra rotada + senal real si la hay. */
+/** Tema del dia: nicho x pilar x palabra del giro (+ senal real si la hay). */
 export function temaDelDia(nicho: NichoKey, dia: string, titulares: string[]): string {
   const entry = NICHO_CATALOG.find((n) => n.id === nicho) ?? NICHO_CATALOG[0];
   const palabra = entry.keywords[numeroDia(dia) % entry.keywords.length];
-  let tema =
-    `Contenido de valor de PubliVende para negocios de ${entry.nombre} en Mexico: ` +
-    `un consejo practico y accionable sobre ${palabra}, que le sirva hoy mismo a un negocio de ese giro. ` +
-    `Cierra invitando a esos negocios a difundirse con PubliVende.`;
+  const pilar = pilarDelDia(dia);
+  let tema: string;
+  if (pilar === "venta") {
+    tema =
+      `PubliVende para negocios de ${entry.nombre} en Mexico: explica con ejemplos de ese giro las ventajas ` +
+      `concretas de difundirse con PubliVende — el negocio solo pega el link de su pagina o perfil, sin ` +
+      `conectar sus cuentas ni saber de redes, y la IA analiza el contenido, escribe los textos y lo ` +
+      `publica en Facebook, Instagram, TikTok y YouTube. Menciona que puede empezar gratis y que hay ` +
+      `planes desde $149 al mes segun cuantas compartidas ocupe. Cierra invitando a registrarse en publivende.mx.`;
+  } else if (pilar === "prueba") {
+    tema =
+      `Lo que un negocio de ${entry.nombre} deberia hacer hoy para empezar a venderse en redes, paso a paso ` +
+      `y sin complicaciones: entrar a publivende.mx, registrarse, pegar el link de su pagina o perfil ` +
+      `(por ejemplo el de su ${palabra}) y dejar que la IA de PubliVende arme el plan y lo difunda en ` +
+      `Facebook, Instagram, TikTok y YouTube. Tono de guia practica: que el lector sienta que hoy mismo puede hacerlo.`;
+  } else {
+    tema =
+      `Consejo de publicidad de PubliVende para negocios de ${entry.nombre} en Mexico: un consejo practico ` +
+      `y accionable sobre ${palabra}, pensado para que ese negocio consiga clientes hoy mismo, no teoria. ` +
+      `Cierra invitando a esos negocios a difundir ese contenido con PubliVende: pegan el link de su pagina ` +
+      `o perfil y la IA lo comparte en Facebook, Instagram, TikTok y YouTube.`;
+  }
   if (titulares.length) {
     tema +=
       ` Senal de demanda real de estos dias en el giro (titulares recientes, usalos solo como ` +
