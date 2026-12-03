@@ -9,6 +9,7 @@ import { findUserById } from "@/server/auth/users";
 import type { DbUser } from "@/server/db/schema";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
 import { getAprendizajeContenido } from "@/server/brain/aprendizaje-contenido";
+import { getTablero } from "@/server/planner/tablero";
 import { publishForUser } from "@/server/publish/service";
 import { inferNichoFromText } from "@/services/import/inferNiche";
 import {
@@ -413,6 +414,24 @@ export const aiHealthFn = createServerFn({ method: "POST" })
         ms: health.ms,
         ...(user.isAdmin && health.motivo ? { motivo: health.motivo } : {}),
       };
+    } catch (err) {
+      return { ok: false as const, error: errorMessage(err) };
+    }
+  });
+
+/**
+ * [TABLERO DE PROGRAMACION — 2026-12-03] Monitoreo de lo programado:
+ * por salir (con reintentos y vencidos), publicados recientes y
+ * errores con su causa. El usuario ve lo suyo; el admin ve todo.
+ */
+export const tableroFn = createServerFn({ method: "POST" })
+  .inputValidator(z.object({ token: z.string() }))
+  .handler(async ({ data }) => {
+    if (!isProductionMode()) return { ok: false as const, error: "Requiere modo producción" };
+    try {
+      const user = await requireUser(data.token);
+      const tablero = await getTablero(user);
+      return { ok: true as const, tablero };
     } catch (err) {
       return { ok: false as const, error: errorMessage(err) };
     }
