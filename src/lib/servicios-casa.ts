@@ -98,8 +98,8 @@ export const SERVICIOS_CASA: ServicioCasa[] = [
     id: "sistema-ia",
     nombre: "Sistema con IA a la medida",
     descripcion:
-      "Analizamos la operación de tu negocio y la casa construye un sistema con IA hecho para lo que necesitas.",
-    incluye: ["Análisis de tu operación", "Diseño del sistema a tu medida", "Construcción y entrega por la casa", "Acompañamiento en el arranque"],
+      "¿Pierdes tiempo en tareas repetidas? La casa te construye un programa con IA que las hace por ti: tomar pedidos, agendar citas, cotizar o llevar tu control — hecho para tu negocio, no genérico.",
+    incluye: ["Analizamos cómo trabaja tu negocio", "Te proponemos qué automatizar y su precio cerrado", "Construimos tu sistema y te lo entregamos funcionando", "Acompañamiento en el arranque"],
     modalidad: "orden",
     precio: 12900,
     unidad: "unico",
