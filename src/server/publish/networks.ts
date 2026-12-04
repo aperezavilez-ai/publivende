@@ -392,6 +392,7 @@ async function publishYouTube(input: PublishToNetworkInput): Promise<PublishSurf
         "X-Upload-Content-Type": "video/mp4",
       },
       body: JSON.stringify(metadata),
+      signal: AbortSignal.timeout(60_000),
     },
   );
 
@@ -403,18 +404,44 @@ async function publishYouTube(input: PublishToNetworkInput): Promise<PublishSurf
   const uploadUrl = initRes.headers.get("location");
   if (!uploadUrl) return { red: "youtube", surface: "shorts", ok: false, error: "YouTube no devolvió URL de upload" };
 
-  const mediaRes = await fetch(input.mediaUrl);
-  if (!mediaRes.ok) return { red: "youtube", surface: "shorts", ok: false, error: "No se pudo descargar el video" };
+  const mediaRes = await fetch(input.mediaUrl, { signal: AbortSignal.timeout(60_000) }).catch(() => null);
+  if (!mediaRes?.ok) return { red: "youtube", surface: "shorts", ok: false, error: "No se pudo descargar el video" };
   const blob = await mediaRes.blob();
 
-  const uploadRes = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: { "Content-Type": blob.type || "video/mp4" },
-    body: blob,
-  });
-  const uploadJson = (await uploadRes.json()) as { id?: string; error?: { message?: string } };
+  // [SUBIDA QUE SE DECLARA — 2026-12-04] La subida iba sin tiempo
+  // limite y la respuesta se leia con .json() directo: si la
+  // transferencia se cortaba a la mitad, la funcion moria sin
+  // devolver resultado, YouTube no dejaba fila en el registro y en
+  // Studio quedaba la subida zombie con «Procesamiento
+  // interrumpido» (medido en vivo el 2026-12-04). Ahora la subida
+  // tiene limite, la respuesta se lee como texto y se interpreta
+  // con red, y todo corte DEVUELVE su causa.
+  let uploadJson: { id?: string; error?: { message?: string } } = {};
+  let uploadStatus = 0;
+  try {
+    const uploadRes = await fetch(uploadUrl, {
+      method: "PUT",
+      headers: { "Content-Type": blob.type || "video/mp4" },
+      body: blob,
+      signal: AbortSignal.timeout(240_000),
+    });
+    uploadStatus = uploadRes.status;
+    const uploadText = await uploadRes.text();
+    try {
+      uploadJson = JSON.parse(uploadText) as typeof uploadJson;
+    } catch {
+      /* respuesta no JSON de YouTube: se declara por el HTTP */
+    }
+  } catch (e) {
+    return {
+      red: "youtube",
+      surface: "shorts",
+      ok: false,
+      error: `La subida a YouTube se corto: ${e instanceof Error ? e.message : "error de red"}`,
+    };
+  }
   if (!uploadJson.id) {
-    return { red: "youtube", surface: "shorts", ok: false, error: uploadJson.error?.message ?? "Error subiendo a YouTube" };
+    return { red: "youtube", surface: "shorts", ok: false, error: uploadJson.error?.message ?? `YouTube no confirmo la subida (HTTP ${uploadStatus})` };
   }
   return {
     red: "youtube",
@@ -686,25 +713,49 @@ async function publishTikTok(input: PublishToNetworkInput): Promise<PublishSurfa
 export async function publishToNetworkMulti(input: PublishToNetworkInput): Promise<PublishSurfaceResult[]> {
   const results: PublishSurfaceResult[] = [];
 
-  switch (input.red) {
-    case "facebook":
-      results.push(await publishFacebookFeed(input));
-      break;
-    case "instagram":
-      if (input.mediaType === "video") {
-        results.push(await publishInstagramReel(input));
-      } else {
-        results.push(await publishInstagramFeed(input));
-      }
-      break;
-    case "youtube":
-      results.push(await publishYouTube(input));
-      break;
-    case "tiktok":
-      results.push(await publishTikTok(input));
-      break;
-    default:
-      results.push({ red: input.red, surface: "feed", ok: false, error: "Red no soportada" });
+  // [COMPUERTA QUE REGISTRA — 2026-12-04] Esta es la puerta unica
+  // de publicacion: si un publicador se corta a media publicacion
+  // (una subida que muere esperando a la red), la excepcion ya NO
+  // se traga el resultado: se convierte en superficie fallida con
+  // su causa, para que el registro (post_distributions) siempre
+  // tenga la fila de la red — medido en vivo el 2026-12-04:
+  // YouTube se corto a media subida y no dejo ni fila.
+  try {
+    switch (input.red) {
+      case "facebook":
+        results.push(await publishFacebookFeed(input));
+        break;
+      case "instagram":
+        if (input.mediaType === "video") {
+          results.push(await publishInstagramReel(input));
+        } else {
+          results.push(await publishInstagramFeed(input));
+        }
+        break;
+      case "youtube":
+        results.push(await publishYouTube(input));
+        break;
+      case "tiktok":
+        results.push(await publishTikTok(input));
+        break;
+      default:
+        results.push({ red: input.red, surface: "feed", ok: false, error: "Red no soportada" });
+    }
+  } catch (e) {
+    const surface =
+      input.red === "youtube"
+        ? "shorts"
+        : input.red === "tiktok"
+          ? "fyp"
+          : input.red === "instagram" && input.mediaType === "video"
+            ? "reel"
+            : "feed";
+    results.push({
+      red: input.red,
+      surface,
+      ok: false,
+      error: `La red ${input.red} se corto a media publicacion: ${e instanceof Error ? e.message : "error desconocido"}`,
+    });
   }
 
   return results;
