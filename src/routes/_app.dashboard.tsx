@@ -941,10 +941,22 @@ function CabinaDifusion() {
                   </p>
                 </div>
               ) : (
-                <p className="text-sm text-muted-foreground">
-                  La IA ya lo analizó. Su plan de acción aparecerá aquí mismo, a la derecha de la
-                  publicación, para aprobarlo o corregirlo en el chat — sin bajar ni subir.
-                </p>
+                <div className="flex flex-col items-start gap-2">
+                  <p className="text-sm text-muted-foreground">
+                    La IA ya lo analizó. Su plan de acción aparecerá aquí mismo, a la derecha de la
+                    publicación, para aprobarlo o corregirlo en el chat — sin bajar ni subir.
+                  </p>
+                  {/* [PLAN CON UN TOQUE — 2026-12-03] El texto solo
+                      prometia un plan que nunca llegaba si el turno no
+                      corria: ahora el boton lo genera en el acto. */}
+                  <Button
+                    onClick={() => void hablarConIa("Arma el plan de acción para este link", fuenteDesdeMeta(fuenteActual))}
+                    disabled={enviando}
+                    className="gap-1.5 self-start"
+                  >
+                    <Rocket className="h-4 w-4" /> Generar plan de acción
+                  </Button>
+                </div>
               )}
               {panel && (
                 <p className="text-xs text-muted-foreground">
