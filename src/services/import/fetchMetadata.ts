@@ -1,4 +1,11 @@
-import { detectPlatform, SOURCE_LABELS, type SourcePlatform } from "./detectPlatform";
+import {
+  detectPlatform,
+  SOURCE_LABELS,
+  esUrlArchivoImagen,
+  esUrlArchivoVideo,
+  esUrlDeVideo,
+  type SourcePlatform,
+} from "./detectPlatform";
 import type { TipoPost } from "@/lib/mock/types";
 import { scrapeLinkOgTags } from "@/lib/api/link-metadata.functions";
 import { fetchFacebookPostContent } from "@/lib/api/facebook-post.functions";
@@ -51,6 +58,12 @@ export interface SourceMetadata {
   /** Portada del video (su imagen): la publicacion se muestra
    * completa como es, con su foto de portada y su video. */
   coverUrl?: string;
+  /** [DETECCION AUTOMATICA — 2026-12-05] El link es la PAGINA de
+   * un video (YouTube, TikTok, un reel): el contenido es video
+   * pero la plataforma no entrego su archivo, solo la portada.
+   * El distribuidor lo ajusta a cada red con el video generado
+   * de esa portada (Facebook nativo, Reel, TikTok, Short). */
+  esVideoPagina?: boolean;
   title?: string;
   /** Descripción OG del enlace (preview al compartir). */
   linkDescription?: string;
@@ -116,14 +129,9 @@ function buildPartialWarning(platform: SourcePlatform, pageName?: string, missin
 // video una URL de ARCHIVO directo (.mp4/.mov/.m4v/.webm); si
 // no hay archivo, lo capturado es la imagen y el motor genera
 // el video desde ella (la regla universal de los links).
-function esArchivoVideoDirecto(u: string | undefined): boolean {
-  if (!u) return false;
-  try {
-    return /\.(mp4|mov|m4v|webm)$/i.test(new URL(u).pathname);
-  } catch {
-    return false;
-  }
-}
+// [DETECCION AUTOMATICA — 2026-12-05] El detector vive en
+// detectPlatform (esUrlArchivoVideo): una sola regla para el
+// importador, el plan y el distribuidor.
 
 export async function fetchMetadataFromLink(
   url: string,
@@ -159,6 +167,25 @@ export async function fetchMetadataFromLink(
     title: undefined,
     pageName: resolvedPageName,
   });
+
+  // [DETECCION AUTOMATICA — 2026-12-05] El link ES el archivo: un
+  // link directo a un video (.mp4/.mov/.m4v/.webm) o a una foto
+  // (.jpg/.png/.webp) no necesita leerse como pagina — el medio
+  // es la propia URL y viaja tal cual a las redes (el video con
+  // su audio). Antes un link .mp4 moria en el scrape OG («no se
+  // pudo leer el enlace») y el cliente creia que su video no
+  // servia.
+  if (esUrlArchivoVideo(normalized) || esUrlArchivoImagen(normalized)) {
+    const directoVideo = esUrlArchivoVideo(normalized);
+    return {
+      ...base(),
+      originalCaption: "",
+      mediaUrl: normalized,
+      mediaType: directoVideo ? "video" : "imagen",
+      fetchedFromLink: true,
+      needsManualInput: false,
+    };
+  }
 
   let graphDiag: string | undefined;
   let graphHuella: string | undefined;
@@ -212,6 +239,10 @@ export async function fetchMetadataFromLink(
           // portada de un Reel, lo capturado es una IMAGEN y el video vive
           // en el link (la difusion lleva el link, como en WhatsApp).
           mediaType: "imagen",
+          // [DETECCION AUTOMATICA — 2026-12-05] La Graph entrego
+          // la portada de un video (reel / share de video): el
+          // distribuidor lo trata como link de video.
+          esVideoPagina: isVideo ? true : undefined,
           fetchedFromLink: true,
           needsManualInput: false,
           pageName: graph.pageName ?? resolvedPageName,
@@ -274,7 +305,7 @@ export async function fetchMetadataFromLink(
     const linkDescription = og.description?.trim();
     let image = sanitizeMediaUrl(og.image);
     const videoCrudo = sanitizeMediaUrl(og.video);
-    const video = esArchivoVideoDirecto(videoCrudo) ? videoCrudo : undefined;
+    const video = esUrlArchivoVideo(videoCrudo) ? videoCrudo : undefined;
     const useful = isUsefulOg(og);
 
     if (platform === "facebook" && caption) {
@@ -339,6 +370,11 @@ export async function fetchMetadataFromLink(
       // sale de lo capturado, no de la forma del link.
       mediaType: video ? "video" : "imagen",
       coverUrl: video ? image : undefined,
+      // [DETECCION AUTOMATICA — 2026-12-05] Sin archivo pero con
+      // forma de video (YouTube, TikTok, reel, short): el link ES
+      // un video de plataforma y el distribuidor lo ajusta a cada
+      // red con el video generado de esta portada.
+      esVideoPagina: !video && esUrlDeVideo(normalized) ? true : undefined,
       fetchedFromLink: useful,
       needsManualInput: !hasAll,
       fetchWarning: !hasAll

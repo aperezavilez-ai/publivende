@@ -7,6 +7,7 @@ import { publishToNetworkMulti } from "@/server/publish/networks";
 import { ensurePublicMediaUrl } from "@/server/publish/host-media";
 import { videoDesdeImagen } from "@/server/publish/image-video";
 import { listHubChannels, getFreshHubToken, listOfficialOAuthChannels } from "@/server/red/channels";
+import { esUrlDeVideo } from "@/services/import/detectPlatform";
 import type { NichoKey } from "@/services/import/inferNiche";
 
 export interface ExpandDistributionInput {
@@ -70,8 +71,20 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
   // ajustado a su formato; Facebook e Instagram reciben la
   // imagen tal cual. Si la generacion falla, esas dos redes
   // reportan su error real y las demas publican igual.
+  // [AJUSTE POR RED — 2026-12-05] Si el link es la PAGINA de un
+  // video (YouTube, TikTok, un reel: la plataforma no entrega el
+  // archivo, solo la portada), el ajuste es a las CUATRO redes:
+  // el video generado de la portada sale tambien en Facebook
+  // como video nativo reproducible y en Instagram como Reel —
+  // ya no como tarjeta de link ni como foto quieta. El link
+  // original viaja en el texto, como siempre. Si la generacion
+  // falla, Facebook e Instagram caen a la imagen de hoy (con su
+  // tarjeta de link) y TikTok/YouTube registran su fallo.
+  const esVideoPagina =
+    input.mediaType === "imagen" && !!input.linkUrl && esUrlDeVideo(input.linkUrl);
   const necesitaVideoDeImagen =
-    input.mediaType === "imagen" && input.redes.some((r) => r === "tiktok" || r === "youtube");
+    input.mediaType === "imagen" &&
+    (esVideoPagina || input.redes.some((r) => r === "tiktok" || r === "youtube"));
   let videoDeImagen: string | null = null;
   let errorVideoDeImagen: string | null = null;
   if (necesitaVideoDeImagen) {
@@ -83,12 +96,14 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
     }
   }
   const mediaDeRed = (red: Red): { mediaUrl: string; mediaType: "imagen" | "video" } =>
-    (red === "tiktok" || red === "youtube") && input.mediaType === "imagen"
-      ? { mediaUrl: videoDeImagen ?? "", mediaType: "video" }
-      : {
-          mediaUrl: publicMedia || input.mediaUrl,
-          mediaType: input.mediaType === "video" ? "video" : "imagen",
-        };
+    input.mediaType === "imagen" && esVideoPagina && videoDeImagen
+      ? { mediaUrl: videoDeImagen, mediaType: "video" }
+      : (red === "tiktok" || red === "youtube") && input.mediaType === "imagen"
+        ? { mediaUrl: videoDeImagen ?? "", mediaType: "video" }
+        : {
+            mediaUrl: publicMedia || input.mediaUrl,
+            mediaType: input.mediaType === "video" ? "video" : "imagen",
+          };
 
   // 1. Distribución en Redes Seleccionadas (Canales Oficiales PubliVende + Sincronización Personal)
   // [PUBLICACION EN PARALELO — 2026-12-01] Las redes son

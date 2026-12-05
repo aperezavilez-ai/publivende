@@ -155,6 +155,52 @@ export async function stageDataUrlMedia(userId: string, dataUrl: string): Promis
 }
 
 /**
+ * [SUBIDA DIRECTA DE VIDEO — 2026-12-05] Un video real no cabe
+ * por el chat (data URL con tope de ~4.5 MB entre el validador y
+ * Vercel): el navegador lo sube DIRECTO a Storage con una URL
+ * firmada de un solo uso y al chat solo llega la URL publica.
+ * Devuelve la URL a la que el navegador hace PUT del archivo y
+ * la URL publica resultante, o null si Storage no responde.
+ */
+export async function crearSubidaFirmada(
+  userId: string,
+  mime: string,
+): Promise<{ signedUrl: string; publicUrl: string } | null> {
+  const supabaseUrl = process.env.SUPABASE_URL || "https://ckimjzfajaihaeqfgtoj.supabase.co";
+  const serviceKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    FALLBACK_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceKey) return null;
+
+  try {
+    const ext = getMimeExtension(mime);
+    const filePath = `${userId}/${randomBytes(16).toString("hex")}.${ext}`;
+    const res = await fetch(
+      `${supabaseUrl}/storage/v1/object/upload/sign/${STORAGE_BUCKET}/${filePath}`,
+      {
+        method: "POST",
+        headers: {
+          apikey: serviceKey,
+          Authorization: `Bearer ${serviceKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({}),
+      },
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { url?: string };
+    if (!json.url) return null;
+    return {
+      signedUrl: `${supabaseUrl}/storage/v1${json.url}`,
+      publicUrl: `${supabaseUrl}/storage/v1/object/public/${STORAGE_BUCKET}/${filePath}`,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * [MOTOR COMPLETO — 2026-11-29] Hospeda un buffer con nombre
  * determinista (el llamador elige el fileId, p. ej. un hash): la
  * misma pieza no se sube dos veces. Devuelve la URL publica.

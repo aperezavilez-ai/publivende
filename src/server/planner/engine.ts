@@ -9,6 +9,7 @@ import { ensurePublicMediaUrl, stageDataUrlMedia } from "@/server/publish/host-m
 import { redLlegaConMotor } from "@/lib/red/limits";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
 import { inferNichoFromText, NICHO_CATALOG, type NichoKey } from "@/services/import/inferNiche";
+import { esUrlArchivoVideo } from "@/services/import/detectPlatform";
 import type { Red, ScheduleMeta } from "@/lib/mock/types";
 import type { AprendizajeContenido } from "@/server/brain/aprendizaje-contenido";
 
@@ -54,6 +55,11 @@ export interface PlanFuente {
   imagen?: string;
   video?: string;
   mediaTipo?: "imagen" | "video" | "texto";
+  /** [DETECCION AUTOMATICA — 2026-12-05] El link es la pagina de
+   * un video de plataforma: llego su portada, no su archivo. El
+   * plan lo declara y el distribuidor ajusta las cuatro redes
+   * con el video generado de la portada. */
+  esVideoPagina?: boolean;
   tema?: string;
 }
 
@@ -1057,6 +1063,8 @@ export async function buildWeek(opts: {
   } else if (mediaTipo === "texto") {
     nota =
       "Sin imagen ni video, esta semana sale solo en Facebook. Adjunta tu imagen con el clip del chat y sale en las cuatro redes: en TikTok y YouTube como el video que genero de tu imagen.";
+  } else if (mediaTipo === "imagen" && fuente.esVideoPagina) {
+    nota = "Es un link de video: su plataforma no entrega el archivo a ninguna app, así que las cuatro redes salen con el video que genero de su portada — Facebook como video nativo, Instagram como Reel, TikTok y YouTube como video — con el link original en el texto. Si el video es tuyo, adjunta el archivo con el clip del chat y sale el video real, con su audio, en las cuatro redes.";
   } else if (mediaTipo === "imagen") {
     nota = "Con imagen sale en las cuatro redes: Facebook e Instagram con tu imagen, y TikTok y YouTube con el video que genero de esa misma imagen.";
   }
@@ -1231,8 +1239,8 @@ export function planTexto(p: PlanPropuesta, tzOffsetMin: number, encabezado: str
   const f = p.fuente;
   const medio = f.video
     ? "video real (el archivo si llego en la captacion)"
-    : f.mediaTipo === "video"
-      ? "un VIDEO; en la captacion solo llego su portada (foto): Instagram sale con la foto, y TikTok y YouTube con el video que el motor genera de esa portada"
+    : f.mediaTipo === "video" || f.esVideoPagina
+      ? "un VIDEO de plataforma: la plataforma no entrega su archivo a ninguna app, solo su portada — las cuatro redes salen con el video que el motor genera de esa portada (Facebook como video nativo, Instagram como Reel, TikTok y YouTube como video) y el link original en el texto; para difundir el video real con su audio, adjunta el archivo con el clip del chat"
       : f.imagen || f.mediaTipo === "imagen"
         ? "imagen"
         : "solo texto";
@@ -1282,6 +1290,20 @@ export function planTexto(p: PlanPropuesta, tzOffsetMin: number, encabezado: str
     `NADA se ha ${p.publicarAhora ? "publicado" : "programado"} todavia. Di «si» y se ${p.publicarAhora ? "publica" : "programa"} tal cual lo ves; ` +
     `corrigelo en el chat («los martes y jueves a las 18:00», «sin tiktok») o di «cancela» y se descarta.`
   );
+}
+
+/** [MEDIO ADJUNTO — 2026-12-05] Un solo clasificador para todo
+ * medio que llega adjunto al chat: si la URL es un archivo de
+ * video, la fuente gana su VIDEO REAL (y sale tal cual en las
+ * cuatro redes); si es imagen, va como imagen sin pisar un
+ * video que la fuente ya trajera. Antes todo adjunto se
+ * etiquetaba «imagen» — un video adjunto habria salido como
+ * foto. */
+function conMedioAdjunto(fuente: PlanFuente, url: string): PlanFuente {
+  if (esUrlArchivoVideo(url)) {
+    return { ...fuente, video: url, mediaTipo: "video" };
+  }
+  return { ...fuente, imagen: url, mediaTipo: fuente.video ? "video" : "imagen" };
 }
 
 export async function applyChatMessage(opts: {
@@ -1447,7 +1469,7 @@ export async function applyChatMessage(opts: {
       };
     }
     if (opts.mediaUrl) {
-      fuenteYa = { ...fuenteYa, imagen: opts.mediaUrl, mediaTipo: "imagen" };
+      fuenteYa = conMedioAdjunto(fuenteYa, opts.mediaUrl);
     }
     // [PLAN DE ACCION] Material NUEVO con «publicalo ya»: ni siquiera
     // publicar es inmediato — primero el plan, con su analisis y su
@@ -1543,11 +1565,7 @@ export async function applyChatMessage(opts: {
   // la semana que ya tiene contenido (o se crea la semana con la imagen).
   if (opts.mediaUrl) {
     if (fuente) {
-      fuente = {
-        ...fuente,
-        imagen: opts.mediaUrl,
-        mediaTipo: fuente.video ? "video" : "imagen",
-      };
+      fuente = conMedioAdjunto(fuente, opts.mediaUrl);
     } else {
       const wT = semanaDe(
         semanaObjetivo ??
@@ -1556,9 +1574,11 @@ export async function applyChatMessage(opts: {
           1,
       );
       if (wT.fuente) {
-        fuente = { ...wT.fuente, imagen: opts.mediaUrl, mediaTipo: "imagen" };
+        fuente = conMedioAdjunto(wT.fuente, opts.mediaUrl);
       } else {
-        fuente = { tipo: "tema", tema: "", imagen: opts.mediaUrl, mediaTipo: "imagen" };
+        fuente = esUrlArchivoVideo(opts.mediaUrl)
+          ? { tipo: "tema", tema: "", video: opts.mediaUrl, mediaTipo: "video" }
+          : { tipo: "tema", tema: "", imagen: opts.mediaUrl, mediaTipo: "imagen" };
       }
       semanaObjetivo = wT.semana;
     }

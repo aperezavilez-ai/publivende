@@ -3,7 +3,7 @@ import { z } from "zod";
 import { isProductionMode, isRealAIEnabled } from "@/server/config";
 import { generateMarketingBrainReplyOpenAI } from "@/server/ai/openai";
 import { probeAiHealth } from "@/server/ai/health";
-import { stageDataUrlMedia } from "@/server/publish/host-media";
+import { crearSubidaFirmada, stageDataUrlMedia } from "@/server/publish/host-media";
 import { verifySessionToken } from "@/server/auth/crypto";
 import { findUserById } from "@/server/auth/users";
 import type { DbUser } from "@/server/db/schema";
@@ -160,12 +160,43 @@ export const setNivelFn = createServerFn({ method: "POST" })
     }
   });
 
+/**
+ * [SUBIDA DIRECTA DE VIDEO — 2026-12-05] El navegador pide la
+ * URL firmada, sube el archivo directo a Storage (sin pasar por
+ * el chat) y despues manda solo la URL publica en el turno.
+ */
+export const subidaMediaFn = createServerFn({ method: "POST" })
+  .inputValidator(
+    z.object({
+      token: z.string(),
+      mime: z.string().min(3).max(60),
+    }),
+  )
+  .handler(async ({ data }) => {
+    if (!isProductionMode()) return { ok: false as const, error: "Requiere modo producción" };
+    try {
+      const user = await requireUser(data.token);
+      const subida = await crearSubidaFirmada(user.id, data.mime);
+      if (!subida) {
+        return { ok: false as const, error: "No se pudo preparar la subida del archivo." };
+      }
+      return { ok: true as const, signedUrl: subida.signedUrl, publicUrl: subida.publicUrl };
+    } catch (e) {
+      return { ok: false as const, error: e instanceof Error ? e.message : "Error inesperado" };
+    }
+  });
+
 export const planChatFn = createServerFn({ method: "POST" })
   .inputValidator(
     z.object({
       token: z.string(),
       mensaje: z.string().min(1).max(2000),
       mediaDataUrl: z.string().max(4_500_000).optional(),
+      // [SUBIDA DIRECTA DE VIDEO — 2026-12-05] URL publica de un
+      // archivo ya subido a Storage por el navegador (un video no
+      // cabe como data URL): el motor lo clasifica por su
+      // extension y lo trata como el medio que es.
+      mediaUrl: z.string().max(2000).optional(),
       draft: draftSchema,
       fuenteImportada: fuenteSchema.nullable().optional(),
       tzOffsetMin: z.number(),
@@ -182,8 +213,8 @@ export const planChatFn = createServerFn({ method: "POST" })
         bestSchedule(user.id, data.tzOffsetMin),
         getAprendizajeContenido(user.id),
       ]);
-      let mediaUrl: string | undefined;
-      if (data.mediaDataUrl) {
+      let mediaUrl: string | undefined = data.mediaUrl || undefined;
+      if (!mediaUrl && data.mediaDataUrl) {
         mediaUrl = (await stageDataUrlMedia(user.id, data.mediaDataUrl)) ?? undefined;
       }
       const result = await applyChatMessage({
