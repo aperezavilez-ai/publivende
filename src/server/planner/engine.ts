@@ -4,8 +4,9 @@ import type { DbUser } from "@/server/db/schema";
 import { isRealAIEnabled } from "@/server/config";
 import { listHubChannels, listOfficialOAuthChannels } from "@/server/red/channels";
 import { publishForUser } from "@/server/publish/service";
-import { classifyNicheOpenAI, generateDifusionPostOpenAI, generateHubPostOpenAI, generatePostImageOpenAI } from "@/server/ai/openai";
-import { ensurePublicMediaUrl, stageDataUrlMedia } from "@/server/publish/host-media";
+import { classifyNicheOpenAI, generateDifusionPostOpenAI, generateHubPostOpenAI } from "@/server/ai/openai";
+import { stageDataUrlMedia } from "@/server/publish/host-media";
+import { generateCardImage } from "@/server/publish/card-image";
 import { redLlegaConMotor } from "@/lib/red/limits";
 import { boostQuota, createBoostRequest } from "@/server/red/boost";
 import { inferNichoFromText, NICHO_CATALOG, type NichoKey } from "@/services/import/inferNiche";
@@ -867,11 +868,28 @@ export async function buildCopy(opts: {
   };
 }
 
+/** La primera frase de un texto: el titular natural de la tarjeta. */
+export function primeraFrase(texto: string): string {
+  const limpio = texto.replace(/\s+/g, " ").trim();
+  const corte = limpio.search(/[.!?]\s/);
+  if (corte >= 30) return limpio.slice(0, corte + 1);
+  if (limpio.length <= 170) return limpio;
+  const recorte = limpio.slice(0, 170);
+  const ultimoEspacio = recorte.lastIndexOf(" ");
+  return ultimoEspacio > 60 ? recorte.slice(0, ultimoEspacio) : recorte;
+}
+
 /**
- * [MEDIOS IA — 2026-11-29] Si la fuente no trae imagen ni video, la IA
- * CREA la imagen del post (marca + nicho) y la sube al bucket público.
- * Si la generación falla, la fuente queda como estaba y el flujo sigue
- * en texto — jamás se finge una imagen que no existe.
+ * [MEDIOS PROPIOS — 2026-11-29, raiz corregida 2026-12-07] Si la
+ * fuente no trae imagen ni video, la casa CREA la imagen del post:
+ * la tarjeta de diseno de PubliVende (card-image.ts) con el consejo
+ * o el titular como texto principal. Antes la imagen se pedia a
+ * ME AI, pero esa cuenta no tiene NINGUN modelo de imagen (sonda
+ * del 2026-12-07: «403 This token has no access to model
+ * gpt-image-1») y el catch vacio original lo escondia: todos los
+ * posts sin material salian solo texto y solo en Facebook. La
+ * tarjeta es motor propio: sin proveedor, sin costo por imagen.
+ * Si la composicion falla, la causa se DECLARA en errorImagen.
  */
 export async function asegurarImagen(opts: {
   userId?: string;
@@ -879,46 +897,52 @@ export async function asegurarImagen(opts: {
   nicho: NichoKey;
   negocio?: string;
   casa: boolean;
+  /** Titular exacto de la tarjeta (la casa lo pasa desde su copy). */
+  titular?: string;
+  /** Etiqueta de la pastilla (la casa la arma segun el pilar). */
+  etiqueta?: string;
 }): Promise<{ fuente: PlanFuente; generada: boolean; errorImagen?: string }> {
   const { fuente } = opts;
   if (fuente.imagen || fuente.video || !opts.userId) {
     return { fuente, generada: false };
   }
-  if (!isRealAIEnabled()) {
-    return {
-      fuente,
-      generada: false,
-      errorImagen: "La IA no esta activa en el servidor (sin llave configurada).",
-    };
-  }
   try {
-    const img = await generatePostImageOpenAI({
+    const titular =
+      opts.titular ??
+      fuente.titulo ??
+      (fuente.texto ? primeraFrase(fuente.texto) : undefined) ??
+      (fuente.tipo === "tema" ? (fuente.tema ?? undefined) : undefined) ??
+      `Consejo del día · ${nicheNombre(opts.nicho)}`;
+    const img = await generateCardImage({
       nicho: nicheNombre(opts.nicho),
-      negocio: opts.casa ? "PubliVende" : (opts.negocio ?? "el negocio"),
-      tema:
-        fuente.tipo === "tema"
-          ? (fuente.tema ?? "")
-          : (fuente.titulo ?? (fuente.texto ?? "").slice(0, 140)),
+      etiqueta: opts.etiqueta,
+      titular,
+      bajada: opts.casa
+        ? [
+            "La casa que difunde tu negocio",
+            "en Facebook, Instagram, TikTok y YouTube",
+          ]
+        : [
+            opts.negocio ?? "El negocio",
+            "Difundido por PubliVende en las 4 redes",
+          ],
     });
-    let publicUrl: string | null = null;
-    if (img.b64) {
-      publicUrl = await stageDataUrlMedia(opts.userId, `data:image/png;base64,${img.b64}`);
-    } else if (img.url) {
-      publicUrl = await ensurePublicMediaUrl(opts.userId, img.url);
-    }
+    const publicUrl = await stageDataUrlMedia(
+      opts.userId,
+      `data:image/png;base64,${img.b64}`,
+    );
     if (!publicUrl) {
       return {
         fuente,
         generada: false,
-        errorImagen: "La imagen se genero pero el hospedaje no devolvio una URL publica.",
+        errorImagen: "La tarjeta se genero pero el hospedaje no devolvio una URL publica.",
       };
     }
     return { fuente: { ...fuente, imagen: publicUrl, mediaTipo: "imagen" }, generada: true };
   } catch (e) {
-    // [IMAGEN DECLARADA — 2026-12-07] Antes este catch era silencio
-    // puro: la generacion fallaba y el post salia solo texto sin que
-    // nadie viera la causa (asi salieron TODOS los posts de la casa
-    // sin imagen). Ahora la causa viaja al que llamo y se declara.
+    // [IMAGEN DECLARADA — 2026-12-07] La causa viaja al que llamo
+    // y se declara; jamas silencio (asi se escondio el fallo
+    // original de la imagen durante dias).
     return {
       fuente,
       generada: false,

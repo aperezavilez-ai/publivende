@@ -27,8 +27,10 @@ const FFMPEG_GZ_URL =
  *    descarga el binario oficial a /tmp, una vez por instancia.
  * Si todo falla, la conversion muere con su causa declarada
  * solo en TikTok/YouTube; el resto del sistema ni se entera.
+ * [2026-12-07] Exportada: la tarjeta de diseno (card-image.ts)
+ * usa el MISMO binario y la misma escalera, sin duplicarla.
  */
-async function rutaFfmpeg(): Promise<string> {
+export async function rutaFfmpeg(): Promise<string> {
   if (ffmpegPathCache === undefined) {
     try {
       ffmpegPathCache = require("ffmpeg-static") as string | null;

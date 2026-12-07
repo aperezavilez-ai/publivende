@@ -1,7 +1,7 @@
 import { and, asc, eq, gte } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { NICHO_CATALOG, type NichoKey } from "@/services/import/inferNiche";
-import { buildCopy, asegurarImagen, nicheNombre, type PlanFuente } from "@/server/planner/engine";
+import { buildCopy, asegurarImagen, nicheNombre, primeraFrase, type PlanFuente } from "@/server/planner/engine";
 import { publishForUser } from "@/server/publish/service";
 import type { Red } from "@/lib/mock/types";
 
@@ -23,8 +23,10 @@ import type { Red } from "@/lib/mock/types";
  *   last30days): titulares recientes de Brave sobre ese nicho en
  *   Mexico. Si Brave no responde, el tema sale solo del catalogo y
  *   el post lo declara (senal: "sin-senal") — nada se inventa.
- * - La imagen la crea la IA con asegurarImagen (marca + nicho), la
- *   misma via que usa la Cabina. Si un dia no hay imagen, el post
+ * - La imagen la compone la casa con asegurarImagen: la tarjeta
+ *   de diseno con la primera frase del copy como titular (la
+ *   cuenta de ME AI no tiene modelos de imagen — probado el
+ *   2026-12-07). Si un dia no hay imagen, el post
  *   sale solo en Facebook como texto — declarado en el resultado,
  *   jamas fingido.
  * - El contenido NUNCA se repite tal cual (orden de Luis,
@@ -219,14 +221,9 @@ export async function asegurarProgramaCasa(ahora: Date = new Date()): Promise<Re
       const senal = await senalDemanda(nicho);
       const tema = temaDelDia(nicho, dia, senal.titulares);
       let fuente: PlanFuente = { tipo: "tema", tema, negocio: "PubliVende" };
-      const conImagen = await asegurarImagen({ userId: admin.id, fuente, nicho, casa: true });
-      fuente = conImagen.fuente;
-      if (!fuente.imagen && conImagen.errorImagen) {
-        // [IMAGEN DECLARADA — 2026-12-07] El dia sale solo texto en
-        // Facebook, pero la causa queda escrita en el resultado —
-        // nunca mas un fallo de imagen en silencio.
-        resultado.sinImagen.push({ dia, motivo: conImagen.errorImagen });
-      }
+      // [TARJETA — 2026-12-07] El copy va PRIMERO: el titular de la
+      // tarjeta de diseno es la primera frase del consejo del dia,
+      // no el prompt interno del tema. La etiqueta dice el pilar.
       const { copy, fuente: fuenteCopy } = await buildCopy({
         fuente,
         nicho,
@@ -237,6 +234,28 @@ export async function asegurarProgramaCasa(ahora: Date = new Date()): Promise<Re
         redPrincipal: "facebook",
         casa: true,
       });
+      const pilar = pilarDelDia(dia);
+      const sufijoPilar =
+        pilar === "venta"
+          ? "PARA TU NEGOCIO"
+          : pilar === "prueba"
+            ? "GUÍA PRÁCTICA"
+            : "CONSEJO DEL DÍA";
+      const conImagen = await asegurarImagen({
+        userId: admin.id,
+        fuente,
+        nicho,
+        casa: true,
+        titular: primeraFrase(copy),
+        etiqueta: `${nicheNombre(nicho).toUpperCase()} · ${sufijoPilar}`,
+      });
+      fuente = conImagen.fuente;
+      if (!fuente.imagen && conImagen.errorImagen) {
+        // [IMAGEN DECLARADA — 2026-12-07] El dia sale solo texto en
+        // Facebook, pero la causa queda escrita en el resultado —
+        // nunca mas un fallo de imagen en silencio.
+        resultado.sinImagen.push({ dia, motivo: conImagen.errorImagen });
+      }
       const tieneImagen = !!fuente.imagen;
       const redes = tieneImagen ? REDES_CASA : (["facebook"] as Red[]);
       const res = await publishForUser({

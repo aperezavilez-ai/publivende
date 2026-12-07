@@ -243,7 +243,7 @@ function RedPage() {
           )}
           {saludIa.imagen && (
             <span>
-              · Imagen IA:{" "}
+              · Imagen (tarjeta de la casa):{" "}
               {saludIa.imagen.ok ? (
                 <strong>generando</strong>
               ) : (

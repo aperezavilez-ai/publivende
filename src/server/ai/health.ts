@@ -1,7 +1,7 @@
 import OpenAI from "openai";
 import { getMeaiKey, getMeaiModel, isRealAIEnabled } from "../config";
-import { generatePostImageOpenAI } from "./openai";
-import { ensurePublicMediaUrl, stageDataUrlMedia } from "../publish/host-media";
+import { generateCardImage } from "../publish/card-image";
+import { stageDataUrlMedia } from "../publish/host-media";
 
 export interface AiHealth {
   ok: boolean;
@@ -103,84 +103,55 @@ let imageCache: { at: number; health: AiImageHealth } | null = null;
 const IMAGE_CACHE_MS = 10 * 60_000;
 
 /**
- * [SALUD IMAGEN IA — 2026-12-07] Sonda REAL de la imagen de los
+ * [SALUD IMAGEN — 2026-12-07] Sonda REAL de la imagen de los
  * posts: corre UNA vez el camino completo que usa asegurarImagen
- * (generar con el proveedor + hospedar en el bucket publico) y
- * dice la verdad con la causa exacta. Nace porque la generacion
- * fallaba en silencio (catch vacio en el motor) y TODOS los posts
- * de la casa salian solo texto en Facebook, sin que nadie viera
- * por que. Si la generacion falla, la sonda ademas pregunta al
- * proveedor que modelos de IMAGEN si acepta esta llave, para
- * corregir con el dato y no adivinando. Cache de 10 minutos: la
- * sonda no quema una imagen por cada vistazo del admin.
+ * (componer la tarjeta de diseno de la casa + hospedarla en el
+ * bucket publico) y dice la verdad con la causa exacta. La imagen
+ * ya NO depende del proveedor de IA: la sonda original probo que
+ * la cuenta de ME AI no tiene NINGUN modelo de imagen («403 This
+ * token has no access to model gpt-image-1»), asi que la tarjeta
+ * es motor propio (ffmpeg + fuente de marca) y esta sonda lo
+ * verifica de punta a punta. Cache de 10 minutos.
  */
 export async function probeImageHealth(userId: string, force = false): Promise<AiImageHealth> {
   const now = Date.now();
   if (!force && imageCache && now - imageCache.at < IMAGE_CACHE_MS) return imageCache.health;
 
   let health: AiImageHealth;
-  if (!isRealAIEnabled()) {
-    health = {
-      ok: false,
-      checkedAt: new Date().toISOString(),
-      ms: 0,
-      paso: "generacion",
-      motivo: "La llave de IA no esta configurada en el servidor.",
-    };
-  } else {
-    const t0 = Date.now();
-    try {
-      const img = await generatePostImageOpenAI({
-        nicho: "negocios locales",
-        negocio: "PubliVende",
-        tema: "consejo del dia para negocios locales",
-      });
-      let publicUrl: string | null = null;
-      if (img.b64) {
-        publicUrl = await stageDataUrlMedia(userId, `data:image/png;base64,${img.b64}`);
-      } else if (img.url) {
-        publicUrl = await ensurePublicMediaUrl(userId, img.url);
-      }
-      if (!publicUrl) {
-        health = {
-          ok: false,
-          checkedAt: new Date().toISOString(),
-          ms: Date.now() - t0,
-          paso: "hospedaje",
-          motivo: "La imagen SI se genero, pero el hospedaje no devolvio una URL publica.",
-        };
-      } else {
-        health = { ok: true, checkedAt: new Date().toISOString(), ms: Date.now() - t0 };
-      }
-    } catch (e) {
-      const base = e instanceof Error ? e.message.slice(0, 160) : "Error desconocido generando la imagen.";
-      let modelos = "";
-      try {
-        const catalogo = new OpenAI({
-          apiKey: getMeaiKey(),
-          baseURL: "https://api.meai.cloud/v1",
-          timeout: 10_000,
-          maxRetries: 0,
-        });
-        const list = await catalogo.models.list();
-        const ids = list.data.map((m) => m.id).filter(Boolean);
-        const deImagen = ids.filter((id) =>
-          /image|dall|flux|imagen|stable|midjourney|seedream|nano/i.test(id),
-        );
-        modelos = deImagen.length
-          ? ` Modelos de imagen con acceso en esta llave: ${deImagen.slice(0, 8).join(", ")}.`
-          : " Esta llave no ve NINGUN modelo de imagen en el catalogo del proveedor.";
-      } catch {
-        /* el catalogo es un extra: si falla, queda la causa original */
-      }
+  const t0 = Date.now();
+  try {
+    const img = await generateCardImage({
+      nicho: "negocios locales",
+      etiqueta: "SONDA · TARJETA DE LA CASA",
+      titular: "Sonda de la casa: la tarjeta de diseno se genera y se hospeda.",
+      bajada: [
+        "La casa que difunde tu negocio",
+        "en Facebook, Instagram, TikTok y YouTube",
+      ],
+    });
+    const publicUrl = await stageDataUrlMedia(
+      userId,
+      `data:image/png;base64,${img.b64}`,
+    );
+    if (!publicUrl) {
       health = {
         ok: false,
         checkedAt: new Date().toISOString(),
         ms: Date.now() - t0,
-        paso: "generacion",
-        motivo: (base + modelos).slice(0, 400),
+        paso: "hospedaje",
+        motivo: "La tarjeta SI se genero, pero el hospedaje no devolvio una URL publica.",
       };
+    } else {
+      health = { ok: true, checkedAt: new Date().toISOString(), ms: Date.now() - t0 };
     }
+  } catch (e) {
+    health = {
+      ok: false,
+      checkedAt: new Date().toISOString(),
+      ms: Date.now() - t0,
+      paso: "generacion",
+      motivo: (e instanceof Error ? e.message : "Error desconocido generando la tarjeta.").slice(0, 400),
+    };
   }
 
   imageCache = { at: now, health };
