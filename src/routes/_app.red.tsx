@@ -77,6 +77,7 @@ function RedPage() {
     checkedAt: string;
     ms: number;
     motivo?: string;
+    imagen?: { ok: boolean; checkedAt: string; ms: number; motivo?: string };
   } | null>(null);
   // [SALUD DE LA RED — 2026-11-30] Sonda real de los tokens de las
   // cuentas oficiales: una red caida se ve aqui ANTES de que una
@@ -116,6 +117,7 @@ function RedPage() {
           checkedAt: res.checkedAt,
           ms: res.ms,
           motivo: "motivo" in res ? res.motivo : undefined,
+          imagen: "imagen" in res ? res.imagen : undefined,
         });
       }
     });
@@ -221,7 +223,7 @@ function RedPage() {
       {saludIa && (
         <div
           className={cn(
-            "mb-4 flex items-center gap-2 rounded-lg border px-3 py-2 text-xs",
+            "mb-4 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs",
             saludIa.ok
               ? "border-emerald-300 bg-emerald-50 text-emerald-800"
               : "border-red-300 bg-red-50 text-red-800",
@@ -237,6 +239,17 @@ function RedPage() {
             <span>
               IA de marketing: <strong>SIN RESPUESTA</strong> — la Cabina está en respuestas básicas.
               {saludIa.motivo ? ` Causa: ${saludIa.motivo}` : ""}
+            </span>
+          )}
+          {saludIa.imagen && (
+            <span>
+              · Imagen IA:{" "}
+              {saludIa.imagen.ok ? (
+                <strong>generando</strong>
+              ) : (
+                <strong>SIN IMAGEN — los posts salen solo texto</strong>
+              )}
+              {saludIa.imagen.motivo ? ` Causa: ${saludIa.imagen.motivo}` : ""}
             </span>
           )}
         </div>

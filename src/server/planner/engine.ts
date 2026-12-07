@@ -879,10 +879,17 @@ export async function asegurarImagen(opts: {
   nicho: NichoKey;
   negocio?: string;
   casa: boolean;
-}): Promise<{ fuente: PlanFuente; generada: boolean }> {
+}): Promise<{ fuente: PlanFuente; generada: boolean; errorImagen?: string }> {
   const { fuente } = opts;
-  if (fuente.imagen || fuente.video || !opts.userId || !isRealAIEnabled()) {
+  if (fuente.imagen || fuente.video || !opts.userId) {
     return { fuente, generada: false };
+  }
+  if (!isRealAIEnabled()) {
+    return {
+      fuente,
+      generada: false,
+      errorImagen: "La IA no esta activa en el servidor (sin llave configurada).",
+    };
   }
   try {
     const img = await generatePostImageOpenAI({
@@ -899,10 +906,24 @@ export async function asegurarImagen(opts: {
     } else if (img.url) {
       publicUrl = await ensurePublicMediaUrl(opts.userId, img.url);
     }
-    if (!publicUrl) return { fuente, generada: false };
+    if (!publicUrl) {
+      return {
+        fuente,
+        generada: false,
+        errorImagen: "La imagen se genero pero el hospedaje no devolvio una URL publica.",
+      };
+    }
     return { fuente: { ...fuente, imagen: publicUrl, mediaTipo: "imagen" }, generada: true };
-  } catch {
-    return { fuente, generada: false };
+  } catch (e) {
+    // [IMAGEN DECLARADA — 2026-12-07] Antes este catch era silencio
+    // puro: la generacion fallaba y el post salia solo texto sin que
+    // nadie viera la causa (asi salieron TODOS los posts de la casa
+    // sin imagen). Ahora la causa viaja al que llamo y se declara.
+    return {
+      fuente,
+      generada: false,
+      errorImagen: e instanceof Error ? e.message.slice(0, 200) : "Error desconocido generando la imagen.",
+    };
   }
 }
 

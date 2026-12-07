@@ -163,6 +163,7 @@ export interface ResultadoProgramaCasa {
   creados: Array<{ dia: string; nicho: NichoKey; conImagen: boolean; redes: Red[]; fuente: "ia" | "reglas"; senal: "brave" | "sin-senal" }>;
   yaCubiertos: string[];
   fallos: Array<{ dia: string; motivo: string }>;
+  sinImagen: Array<{ dia: string; motivo: string }>;
   error?: string;
 }
 
@@ -173,7 +174,7 @@ export interface ResultadoProgramaCasa {
  */
 export async function asegurarProgramaCasa(ahora: Date = new Date()): Promise<ResultadoProgramaCasa> {
   const db = getDb();
-  const resultado: ResultadoProgramaCasa = { ok: false, admin: null, creados: [], yaCubiertos: [], fallos: [] };
+  const resultado: ResultadoProgramaCasa = { ok: false, admin: null, creados: [], yaCubiertos: [], fallos: [], sinImagen: [] };
 
   const admins = await db
     .select()
@@ -220,6 +221,12 @@ export async function asegurarProgramaCasa(ahora: Date = new Date()): Promise<Re
       let fuente: PlanFuente = { tipo: "tema", tema, negocio: "PubliVende" };
       const conImagen = await asegurarImagen({ userId: admin.id, fuente, nicho, casa: true });
       fuente = conImagen.fuente;
+      if (!fuente.imagen && conImagen.errorImagen) {
+        // [IMAGEN DECLARADA — 2026-12-07] El dia sale solo texto en
+        // Facebook, pero la causa queda escrita en el resultado —
+        // nunca mas un fallo de imagen en silencio.
+        resultado.sinImagen.push({ dia, motivo: conImagen.errorImagen });
+      }
       const { copy, fuente: fuenteCopy } = await buildCopy({
         fuente,
         nicho,

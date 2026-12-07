@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { isProductionMode, isRealAIEnabled } from "@/server/config";
 import { generateMarketingBrainReplyOpenAI } from "@/server/ai/openai";
-import { probeAiHealth } from "@/server/ai/health";
+import { probeAiHealth, probeImageHealth } from "@/server/ai/health";
 import { crearSubidaFirmada, stageDataUrlMedia } from "@/server/publish/host-media";
 import { verifySessionToken } from "@/server/auth/crypto";
 import { findUserById } from "@/server/auth/users";
@@ -439,11 +439,25 @@ export const aiHealthFn = createServerFn({ method: "POST" })
     try {
       const user = await requireUser(data.token);
       const health = await probeAiHealth();
+      // [SALUD IMAGEN IA — 2026-12-07] La sonda de imagen solo se
+      // corre (y solo se expone) al administrador: es la que dice por
+      // que los posts salen sin imagen cuando salen sin imagen.
+      const imagen = user.isAdmin ? await probeImageHealth(user.id) : null;
       return {
         ok: health.ok,
         checkedAt: health.checkedAt,
         ms: health.ms,
         ...(user.isAdmin && health.motivo ? { motivo: health.motivo } : {}),
+        ...(imagen
+          ? {
+              imagen: {
+                ok: imagen.ok,
+                checkedAt: imagen.checkedAt,
+                ms: imagen.ms,
+                ...(imagen.motivo ? { motivo: imagen.motivo } : {}),
+              },
+            }
+          : {}),
       };
     } catch (err) {
       return { ok: false as const, error: errorMessage(err) };
