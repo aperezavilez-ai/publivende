@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import {
   Bot, User, Send, Sparkles, CalendarClock, X, Home, Briefcase, Rocket, Wallet, Paperclip,
-  Facebook, Instagram, Music2, Youtube, AlertTriangle, Loader2, Check, Video,
+  Facebook, Instagram, Music2, Youtube, AlertTriangle, Loader2, Check,
 } from "lucide-react";
 import { getSessionToken } from "@/lib/production/session";
 import { Card } from "@/components/ui/card";
@@ -19,7 +19,6 @@ import {
   programPlanFn,
   setNivelFn,
   publishNowFn,
-  subidaMediaFn,
 } from "@/lib/api/planner.functions";
 import { fetchMetadataFromLink, type SourceMetadata } from "@/services/import/fetchMetadata";
 import { ImportedPostPreview } from "@/components/ImportedPostPreview";
@@ -124,11 +123,6 @@ function fuenteDesdeMeta(meta: SourceMetadata): PlanFuente {
     imagen: videoReal ? undefined : archivo || undefined,
     video: videoReal,
     mediaTipo: meta.mediaType === "video" ? "video" : meta.mediaUrl ? "imagen" : "texto",
-    // [DETECCION AUTOMATICA — 2026-12-05] El link es un video de
-    // plataforma sin archivo: el plan lo declara y el
-    // distribuidor ajusta las cuatro redes con el video
-    // generado de la portada.
-    esVideoPagina: meta.esVideoPagina || undefined,
   };
 }
 
@@ -139,11 +133,6 @@ function CabinaDifusion() {
   const [mensajes, setMensajes] = useState<Mensaje[]>([]);
   const [input, setInput] = useState("");
   const [adjunto, setAdjunto] = useState<string | null>(null);
-  // [SUBIDA DE VIDEO — 2026-12-05] Video adjunto ya hospedado:
-  // su URL publica viaja en el turno y el motor lo publica tal
-  // cual en las cuatro redes.
-  const [adjuntoVideo, setAdjuntoVideo] = useState<{ url: string; nombre: string } | null>(null);
-  const [subiendoVideo, setSubiendoVideo] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
   // [SALUD IA — 2026-11-29] Si el cerebro no responde, la Cabina
   // lo DECLARA: nada de degradar en silencio a respuestas basicas.
@@ -170,21 +159,8 @@ function CabinaDifusion() {
 
   const leerAdjunto = (file: File | undefined | null) => {
     if (!file) return;
-    // [SUBIDA DE VIDEO — 2026-12-05] El clip acepta imagen o
-    // video. La imagen viaja como siempre (data URL); el video
-    // sube DIRECTO a Storage con URL firmada (no cabe por el
-    // chat) y al turno solo llega su URL publica: ese archivo
-    // real, con su audio, es el que sale en las cuatro redes.
-    if (file.type.startsWith("video/")) {
-      if (file.size > 50_000_000) {
-        toast.error("El video pesa más de 50 MB; súbelo más ligero.");
-        return;
-      }
-      void subirVideoAdjunto(file);
-      return;
-    }
     if (!file.type.startsWith("image/")) {
-      toast.error("Solo se pueden adjuntar imágenes o videos.");
+      toast.error("Solo se pueden adjuntar imágenes.");
       return;
     }
     if (file.size > 2_500_000) {
@@ -195,38 +171,6 @@ function CabinaDifusion() {
     reader.onload = () => setAdjunto(typeof reader.result === "string" ? reader.result : null);
     reader.readAsDataURL(file);
   };
-
-  async function subirVideoAdjunto(file: File) {
-    const token = getSessionToken();
-    if (!token) {
-      toast.error("Tu sesión expiró; vuelve a entrar.");
-      return;
-    }
-    setSubiendoVideo(true);
-    try {
-      const prep = await subidaMediaFn({ data: { token, mime: file.type || "video/mp4" } });
-      if (!prep.ok) {
-        toast.error(prep.error);
-        return;
-      }
-      const res = await fetch(prep.signedUrl, {
-        method: "PUT",
-        headers: { "Content-Type": file.type || "video/mp4" },
-        body: file,
-      });
-      if (!res.ok) {
-        toast.error("La subida del video falló; inténtalo de nuevo.");
-        return;
-      }
-      setAdjunto(null);
-      setAdjuntoVideo({ url: prep.publicUrl, nombre: file.name });
-      toast.success("Video listo: sale el archivo real en las cuatro redes.");
-    } catch {
-      toast.error("La subida del video falló; inténtalo de nuevo.");
-    } finally {
-      setSubiendoVideo(false);
-    }
-  }
   const [enviando, setEnviando] = useState(false);
   const [programando, setProgramando] = useState(false);
   const [publicando, setPublicando] = useState(false);
@@ -399,7 +343,6 @@ function CabinaDifusion() {
     }
     setFuenteActual(null);
     setAdjunto(null);
-    setAdjuntoVideo(null);
     setDraft(emptyDraftClient());
     setMensajes([]);
     loadPanel();
@@ -464,12 +407,7 @@ function CabinaDifusion() {
     }
   }
 
-  async function hablarConIa(
-    texto: string,
-    fuenteImportada: PlanFuente | null,
-    mediaDataUrl?: string,
-    mediaUrlDirecta?: string,
-  ) {
+  async function hablarConIa(texto: string, fuenteImportada: PlanFuente | null, mediaDataUrl?: string) {
     const token = getSessionToken();
     if (!token || enviando) return;
     const miTurno = ++turnoRef.current;
@@ -477,7 +415,7 @@ function CabinaDifusion() {
     setEnviando(true);
     try {
       const res = await planChatFn({
-        data: { token, mensaje: texto, mediaDataUrl, mediaUrl: mediaUrlDirecta, draft, fuenteImportada, tzOffsetMin, casa },
+        data: { token, mensaje: texto, mediaDataUrl, draft, fuenteImportada, tzOffsetMin, casa },
       });
       // Turno cancelado mientras esperaba: la respuesta se descarta,
       // no toca el borrador ni publica nada.
@@ -517,12 +455,10 @@ function CabinaDifusion() {
 
   async function enviar() {
     const texto = input.trim();
-    if ((!texto && !adjunto && !adjuntoVideo) || enviando || subiendoVideo) return;
+    if ((!texto && !adjunto) || enviando) return;
     const mediaDataUrl = adjunto ?? undefined;
-    const mediaUrlDirecta = adjuntoVideo?.url;
     setInput("");
     setAdjunto(null);
-    setAdjuntoVideo(null);
     let fuenteImportada: PlanFuente | null = null;
     let avisoImportacion: string | null = null;
     const urlMatch = texto.match(/https?:\/\/[^\s)]+/i);
@@ -548,15 +484,7 @@ function CabinaDifusion() {
           "Ojo: no pude leer el contenido de ese link (puede ser privado o la pagina no lo expone), asi que arme el plan solo con la direccion, sin su imagen ni su texto. Si me pegas el texto o me adjuntas la imagen con el clip, sale completo en las cuatro redes.";
       }
     }
-    await hablarConIa(
-      texto ||
-        (mediaUrlDirecta
-          ? "Te adjunto un video para esta publicación"
-          : "Te adjunto una imagen para esta publicación"),
-      fuenteImportada,
-      mediaDataUrl,
-      mediaUrlDirecta,
-    );
+    await hablarConIa(texto || "Te adjunto una imagen para esta publicación", fuenteImportada, mediaDataUrl);
     if (avisoImportacion) {
       const aviso = avisoImportacion;
       setMensajes((m) => [...m, { rol: "ia", texto: aviso }]);
@@ -915,33 +843,11 @@ function CabinaDifusion() {
             </button>
           </div>
         )}
-        {adjuntoVideo && (
-          <div className="flex items-center gap-2 border-t px-3 pt-2.5">
-            <Video className="h-5 w-5 shrink-0 text-muted-foreground" />
-            <span className="text-xs text-muted-foreground">
-              Video listo ({adjuntoVideo.nombre}): sale el archivo real, con su audio, en las cuatro redes.
-            </span>
-            <button
-              type="button"
-              onClick={() => setAdjuntoVideo(null)}
-              className="ml-auto text-muted-foreground hover:text-foreground"
-              aria-label="Quitar video"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-        )}
-        {subiendoVideo && (
-          <div className="flex items-center gap-2 border-t px-3 pt-2.5">
-            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
-            <span className="text-xs text-muted-foreground">Subiendo tu video…</span>
-          </div>
-        )}
         <div className="flex gap-2 border-t p-3">
           <input
             ref={fileRef}
             type="file"
-            accept="image/*,video/*"
+            accept="image/*"
             className="hidden"
             onChange={(e) => {
               leerAdjunto(e.target.files?.[0]);
@@ -952,8 +858,8 @@ function CabinaDifusion() {
             type="button"
             variant="outline"
             onClick={() => fileRef.current?.click()}
-            title="Adjuntar imagen o video"
-            disabled={enviando || publicando || subiendoVideo}
+            title="Adjuntar imagen"
+            disabled={enviando || publicando}
           >
             <Paperclip className="h-4 w-4" />
           </Button>
@@ -971,7 +877,7 @@ function CabinaDifusion() {
             placeholder="Pega tu link aquí: «este link la semana 1», «publícalo ya», «el mismo la semana 2»…"
             disabled={enviando || publicando}
           />
-          <Button onClick={enviar} disabled={enviando || publicando || subiendoVideo || (!input.trim() && !adjunto && !adjuntoVideo)} className="gap-1.5">
+          <Button onClick={enviar} disabled={enviando || publicando || (!input.trim() && !adjunto)} className="gap-1.5">
             <Send className="h-4 w-4" /> Enviar
           </Button>
         </div>
