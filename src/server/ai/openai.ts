@@ -799,3 +799,56 @@ ${input.prompt}`,
   };
 }
 
+
+/**
+ * [EXPLORACION DE NICHOS — 2026-12-07] La IA PROPONE nichos de
+ * mercado que el catalogo todavia no tiene: giros de negocio
+ * locales reales de Mexico donde la gente se junta en comunidades
+ * de Facebook. Proponer no es afirmar: cada candidato se verifica
+ * despues con descubrimiento real (explorar.ts) y solo entra al
+ * mapa si el indice web muestra comunidades de verdad. Si la IA
+ * no responde, devuelve [] y la exploracion usa su lista semilla.
+ */
+export async function proposeNicheCandidatesOpenAI(input: {
+  existentes: string[];
+}): Promise<Array<{ nombre: string; keywords: string[]; hashtags: string[] }>> {
+  try {
+    const client = getClient();
+    const res = await client.chat.completions.create({
+      model: getMeaiModel(),
+      temperature: 0.6,
+      max_tokens: 900,
+      messages: [
+        {
+          role: "system",
+          content:
+            "Eres el analista de mercado de PubliVende (Mexico). Respondes SOLO con JSON valido, sin texto extra.",
+        },
+        {
+          role: "user",
+          content:
+            `El catalogo de nichos de PubliVende ya tiene: ${input.existentes.join(", ")}. ` +
+            "Propone 6 giros de negocio locales mexicanos DISTINTOS a esos, donde existan comunidades " +
+            "publicas de Facebook (grupos o paginas) con duenos de negocio buscando clientes: piensa en " +
+            "oficios, servicios del hogar, celebraciones, cuidado personal, campo, transporte, educacion, " +
+            "mascotas y otros giros de barrio que falten. Para cada uno da: nombre corto del giro, " +
+            "5 palabras clave de busqueda tal como las escribiria el dueno del negocio, y 3 hashtags. " +
+            'Formato EXACTO: {"candidatos":[{"nombre":"...","keywords":["..."],"hashtags":["#..."]}]}',
+        },
+      ],
+    });
+    const raw = res.choices[0]?.message?.content ?? "";
+    const json = JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)) as {
+      candidatos?: Array<{ nombre?: string; keywords?: string[]; hashtags?: string[] }>;
+    };
+    return (json.candidatos ?? [])
+      .filter((c) => typeof c.nombre === "string" && Array.isArray(c.keywords))
+      .map((c) => ({
+        nombre: String(c.nombre).slice(0, 80),
+        keywords: (c.keywords ?? []).map(String).slice(0, 6),
+        hashtags: (c.hashtags ?? []).map(String).slice(0, 4),
+      }));
+  } catch {
+    return [];
+  }
+}

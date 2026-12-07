@@ -42,7 +42,7 @@ export async function probeAiHealth(force = false): Promise<AiHealth> {
       const ai = new OpenAI({
         apiKey: getMeaiKey(),
         baseURL: "https://api.meai.cloud/v1",
-        timeout: 10_000,
+        timeout: 30_000,
         maxRetries: 0,
       });
       const res = await ai.chat.completions.create({
@@ -67,7 +67,7 @@ export async function probeAiHealth(force = false): Promise<AiHealth> {
         const catalogo = new OpenAI({
           apiKey: getMeaiKey(),
           baseURL: "https://api.meai.cloud/v1",
-          timeout: 10_000,
+          timeout: 30_000,
           maxRetries: 0,
         });
         const list = await catalogo.models.list();

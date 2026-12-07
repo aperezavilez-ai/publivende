@@ -237,7 +237,7 @@ function RedPage() {
             </span>
           ) : (
             <span>
-              IA de marketing: <strong>SIN RESPUESTA</strong> — la Cabina está en respuestas básicas.
+              IA de marketing: <strong>SIN RESPUESTA</strong> — el proveedor no contestó una llamada mínima en 30 s; la Cabina puede tardar o caer a respuestas básicas.
               {saludIa.motivo ? ` Causa: ${saludIa.motivo}` : ""}
             </span>
           )}
@@ -576,6 +576,16 @@ function DiscoveryCard() {
       toast.success(
         `Descubrimiento real: ${res.hallazgos} hallazgos (${res.nuevos} nuevos, ${res.actualizados} actualizados) vía ${res.provider}`,
       );
+      const exp = (res as { exploracion?: { ok: boolean; verificados?: Array<{ nombre: string }>; propuestos?: number } }).exploracion;
+      if (exp?.ok && (exp.verificados?.length ?? 0) > 0) {
+        toast.success(
+          `Exploración: ${exp.verificados!.length} nicho(s) nuevo(s) verificado(s) con comunidades reales: ${exp.verificados!.map((v) => v.nombre).join(", ")}`,
+        );
+      } else if (exp?.ok) {
+        toast.info(
+          `Exploración: ${exp.propuestos ?? 0} nicho(s) candidato(s) revisados; ninguno llegó al mínimo de comunidades reales en esta pasada.`,
+        );
+      }
       await cargar();
     } else {
       toast.error(res.error);
@@ -591,7 +601,9 @@ function DiscoveryCard() {
       <p className="text-xs text-muted-foreground mb-3">
         Grupos y páginas públicos de Facebook encontrados de verdad en el índice web, con fuente y
         fecha de verificación. El catálogo sembrado a mano NO cuenta como alcance hasta ser verificado.
-        La pasada automática corre cada lunes; también puedes lanzarla ahora.
+        La pasada automática corre cada lunes; también puedes lanzarla ahora. Cada pasada además
+        EXPLORA nichos nuevos: la IA propone giros que el catálogo no tiene y solo entran los que el
+        índice respalda con comunidades reales (mínimo 5).
       </p>
       <div className="flex flex-wrap items-center gap-4 text-sm mb-3">
         <span>

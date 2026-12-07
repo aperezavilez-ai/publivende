@@ -131,6 +131,107 @@ export interface DiscoverySummary {
   porNicho: Record<string, number>;
 }
 
+export interface ComunidadHallada {
+  plataforma: string;
+  nombre: string;
+  miembros: number | null;
+  evidencia: string;
+}
+
+type SearchCfg = { provider: "serpapi" | "brave"; apiKey: string };
+
+/**
+ * La busqueda de UN nicho contra el indice web: arma sus consultas,
+ * clasifica las URLs de Facebook y junta las comunidades unicas con
+ * su conteo observado. Compartida por el refresco semanal y por la
+ * exploracion de nichos nuevos (explorar.ts): un solo mecanismo de
+ * scraping para todo el mapa. El presupuesto de consultas se lleva
+ * en el objeto compartido para no pasarse del tope de la pasada.
+ */
+export async function buscarComunidades(
+  niche: { nombre: string; keywords: string[] },
+  cfg: SearchCfg,
+  presupuesto: { usadas: number; max: number },
+): Promise<Map<string, ComunidadHallada>> {
+  const search = cfg.provider === "serpapi" ? searchSerpApi : searchBrave;
+  const candidates = new Map<string, ComunidadHallada>();
+  for (const q of buildQueries(niche)) {
+    if (presupuesto.usadas >= presupuesto.max) break;
+    presupuesto.usadas++;
+    let hits: SearchHit[] = [];
+    try {
+      hits = await search(cfg.apiKey, q);
+    } catch {
+      continue; // un fallo de consulta no detiene la pasada ni inventa datos
+    }
+    for (const hit of hits) {
+      const cls = classifyFacebookUrl(hit.url);
+      if (!cls) continue;
+      const count = parseObservedCount(`${hit.title} ${hit.snippet}`);
+      const prev = candidates.get(cls.url);
+      candidates.set(cls.url, {
+        plataforma: cls.plataforma,
+        nombre: cleanResultName(hit.title) || prev?.nombre || cls.url,
+        miembros: count ?? prev?.miembros ?? null,
+        evidencia: hit.url,
+      });
+    }
+  }
+  return candidates;
+}
+
+/**
+ * Guarda las comunidades halladas de un nicho con su procedencia:
+ * fuente, fecha de verificacion y URL de evidencia. Lo observado
+ * manda; jamas se inventa un conteo (sin conteo visible, 0).
+ */
+export async function guardarComunidades(
+  nicheId: string,
+  candidates: Map<string, ComunidadHallada>,
+  cfg: SearchCfg,
+  now: Date,
+): Promise<{ nuevos: number; actualizados: number }> {
+  const db = getDb();
+  let nuevos = 0;
+  let actualizados = 0;
+  for (const [url, c] of candidates) {
+    const existing = await db
+      .select()
+      .from(schema.brainCommunities)
+      .where(eq(schema.brainCommunities.url, url));
+    const row = existing[0];
+    if (row) {
+      await db
+        .update(schema.brainCommunities)
+        .set({
+          fuente: cfg.provider,
+          verificadoEn: now,
+          evidenciaUrl: c.evidencia,
+          estadoProspecto: row.estadoProspecto === "catalogo_sin_verificar" ? "descubierto" : row.estadoProspecto,
+          ...(c.miembros != null ? { miembrosEstimados: c.miembros } : {}),
+        })
+        .where(eq(schema.brainCommunities.id, row.id));
+      actualizados++;
+    } else {
+      await db.insert(schema.brainCommunities).values({
+        nicheId,
+        plataforma: c.plataforma,
+        nombre: c.nombre,
+        url,
+        miembrosEstimados: c.miembros ?? 0, // 0 = sin conteo observado, jamas inventado
+        nivelInteraccion: "media",
+        tipoAlcance: "nacional",
+        fuente: cfg.provider,
+        estadoProspecto: "descubierto",
+        verificadoEn: now,
+        evidenciaUrl: c.evidencia,
+      });
+      nuevos++;
+    }
+  }
+  return { nuevos, actualizados };
+}
+
 export async function runDiscovery(opts?: {
   nicheIds?: string[];
   maxQueries?: number;
@@ -143,7 +244,6 @@ export async function runDiscovery(opts?: {
         "Sin proveedor de búsqueda configurado. Define SERPAPI_API_KEY o BRAVE_SEARCH_API_KEY en Vercel para activar el descubrimiento real.",
     };
   }
-  const search = cfg.provider === "serpapi" ? searchSerpApi : searchBrave;
   const db = getDb();
   const niches = await db
     .select()
@@ -153,83 +253,24 @@ export async function runDiscovery(opts?: {
     ? niches.filter((n) => opts.nicheIds?.includes(n.id))
     : niches;
 
-  const maxQueries = opts?.maxQueries ?? 30;
-  let consultas = 0;
+  const presupuesto = { usadas: 0, max: opts?.maxQueries ?? 30 };
   let nuevos = 0;
   let actualizados = 0;
   const porNicho: Record<string, number> = {};
   const now = new Date();
 
   for (const niche of target) {
-    const candidates = new Map<
-      string,
-      { plataforma: string; nombre: string; miembros: number | null; evidencia: string }
-    >();
-    for (const q of buildQueries(niche)) {
-      if (consultas >= maxQueries) break;
-      consultas++;
-      let hits: SearchHit[] = [];
-      try {
-        hits = await search(cfg.apiKey, q);
-      } catch {
-        continue; // un fallo de consulta no detiene la pasada ni inventa datos
-      }
-      for (const hit of hits) {
-        const cls = classifyFacebookUrl(hit.url);
-        if (!cls) continue;
-        const count = parseObservedCount(`${hit.title} ${hit.snippet}`);
-        const prev = candidates.get(cls.url);
-        candidates.set(cls.url, {
-          plataforma: cls.plataforma,
-          nombre: cleanResultName(hit.title) || prev?.nombre || cls.url,
-          miembros: count ?? prev?.miembros ?? null,
-          evidencia: hit.url,
-        });
-      }
-    }
-
+    const candidates = await buscarComunidades(niche, cfg, presupuesto);
     porNicho[niche.id] = candidates.size;
-    for (const [url, c] of candidates) {
-      const existing = await db
-        .select()
-        .from(schema.brainCommunities)
-        .where(eq(schema.brainCommunities.url, url));
-      const row = existing[0];
-      if (row) {
-        await db
-          .update(schema.brainCommunities)
-          .set({
-            fuente: cfg.provider,
-            verificadoEn: now,
-            evidenciaUrl: c.evidencia,
-            estadoProspecto: row.estadoProspecto === "catalogo_sin_verificar" ? "descubierto" : row.estadoProspecto,
-            ...(c.miembros != null ? { miembrosEstimados: c.miembros } : {}),
-          })
-          .where(eq(schema.brainCommunities.id, row.id));
-        actualizados++;
-      } else {
-        await db.insert(schema.brainCommunities).values({
-          nicheId: niche.id,
-          plataforma: c.plataforma,
-          nombre: c.nombre,
-          url,
-          miembrosEstimados: c.miembros ?? 0, // 0 = sin conteo observado, jamás inventado
-          nivelInteraccion: "media",
-          tipoAlcance: "nacional",
-          fuente: cfg.provider,
-          estadoProspecto: "descubierto",
-          verificadoEn: now,
-          evidenciaUrl: c.evidencia,
-        });
-        nuevos++;
-      }
-    }
+    const g = await guardarComunidades(niche.id, candidates, cfg, now);
+    nuevos += g.nuevos;
+    actualizados += g.actualizados;
   }
 
   return {
     ok: true,
     provider: cfg.provider,
-    consultas,
+    consultas: presupuesto.usadas,
     hallazgos: Object.values(porNicho).reduce((a, b) => a + b, 0),
     nuevos,
     actualizados,

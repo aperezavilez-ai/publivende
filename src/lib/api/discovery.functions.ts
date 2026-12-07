@@ -5,6 +5,7 @@ import { isProductionMode } from "@/server/config";
 import { verifySessionToken } from "@/server/auth/crypto";
 import { getDb, schema } from "@/server/db";
 import { runDiscovery } from "@/server/discovery/engine";
+import { explorarNichosNuevos } from "@/server/discovery/explorar";
 
 /**
  * [FASE 1 — Descubrimiento real] Disparo manual y resumen del directorio:
@@ -21,6 +22,15 @@ export const runDiscoveryNow = createServerFn({ method: "POST" })
     const res = await runDiscovery({
       nicheIds: data.nicheId ? [data.nicheId] : undefined,
     });
+    // [EXPLORACION — 2026-12-07] El disparo general (sin nicho
+    // puntual) tambien explora nichos nuevos y los verifica.
+    if (res.ok && !data.nicheId) {
+      const exploracion = await explorarNichosNuevos().catch((e) => ({
+        ok: false as const,
+        error: e instanceof Error ? e.message : "La exploracion fallo.",
+      }));
+      return { ...res, exploracion };
+    }
     return res;
   });
 
