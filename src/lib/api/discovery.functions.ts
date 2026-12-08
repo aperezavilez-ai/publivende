@@ -14,14 +14,33 @@ import { explorarNichosNuevos } from "@/server/discovery/explorar";
  */
 
 export const runDiscoveryNow = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ token: z.string(), nicheId: z.string().optional() }))
+  .inputValidator(
+    z.object({
+      token: z.string(),
+      nicheId: z.string().optional(),
+      fase: z.enum(["refresco", "exploracion"]).optional(),
+    }),
+  )
   .handler(async ({ data }) => {
     if (!isProductionMode()) return { ok: false as const, error: "Requiere modo producción" };
     const session = await verifySessionToken(data.token);
     if (!session) return { ok: false as const, error: "Sesión inválida" };
+    // [PROGRESO VISIBLE — 2026-12-07] La pasada se puede pedir por
+    // fases (refresco, luego exploracion) para que el panel muestre
+    // avance REAL por etapa en vez de un boton gris sin vida: cada
+    // fase termina con su propio resultado antes de que la
+    // siguiente empiece. Sin fase, corre completa como antes.
+    if (data.fase === "exploracion") {
+      const exploracion = await explorarNichosNuevos().catch((e) => ({
+        ok: false as const,
+        error: e instanceof Error ? e.message : "La exploracion fallo.",
+      }));
+      return { ok: true as const, exploracion };
+    }
     const res = await runDiscovery({
       nicheIds: data.nicheId ? [data.nicheId] : undefined,
     });
+    if (data.fase === "refresco") return res;
     // [EXPLORACION — 2026-12-07] El disparo general (sin nicho
     // puntual) tambien explora nichos nuevos y los verifica.
     if (res.ok && !data.nicheId) {

@@ -561,6 +561,25 @@ function DiscoveryCard() {
   const [resumen, setResumen] = useState<Record<string, { total: number; miembros: number }> | null>(null);
   const [descubiertas, setDescubiertas] = useState<DiscoveredCommunity[]>([]);
   const [busy, setBusy] = useState(false);
+  // [PROGRESO VISIBLE — 2026-12-07] La pasada corre en DOS fases
+  // reales y el panel las muestra: etapa activa con giro y reloj
+  // en vivo, etapa terminada con su resultado real. Nada de
+  // avances fingidos por temporizador.
+  const [progreso, setProgreso] = useState<{
+    etapa: 1 | 2 | 3;
+    refresco?: string;
+    exploracion?: string;
+    totalSeg?: number;
+  } | null>(null);
+  const [segundos, setSegundos] = useState(0);
+
+  useEffect(() => {
+    if (!busy) return;
+    const inicio = Date.now();
+    setSegundos(0);
+    const id = setInterval(() => setSegundos(Math.floor((Date.now() - inicio) / 1000)), 500);
+    return () => clearInterval(id);
+  }, [busy]);
 
   async function cargar() {
     const token = getSessionToken();
@@ -578,27 +597,40 @@ function DiscoveryCard() {
   async function descubrir() {
     const token = getSessionToken();
     if (!token) return;
+    const t0 = Date.now();
     setBusy(true);
-    const res = await runDiscoveryNow({ data: { token } });
-    setBusy(false);
-    if (res.ok) {
-      toast.success(
-        `Descubrimiento real: ${res.hallazgos} hallazgos (${res.nuevos} nuevos, ${res.actualizados} actualizados) vía ${res.provider}`,
-      );
-      const exp = (res as { exploracion?: { ok: boolean; verificados?: Array<{ nombre: string }>; propuestos?: number } }).exploracion;
-      if (exp?.ok && (exp.verificados?.length ?? 0) > 0) {
-        toast.success(
-          `Exploración: ${exp.verificados!.length} nicho(s) nuevo(s) verificado(s) con comunidades reales: ${exp.verificados!.map((v) => v.nombre).join(", ")}`,
-        );
-      } else if (exp?.ok) {
-        toast.info(
-          `Exploración: ${exp.propuestos ?? 0} nicho(s) candidato(s) revisados; ninguno llegó al mínimo de comunidades reales en esta pasada.`,
-        );
-      }
-      await cargar();
-    } else {
-      toast.error(res.error);
+    setProgreso({ etapa: 1 });
+    const r1 = await runDiscoveryNow({ data: { token, fase: "refresco" } });
+    if (!r1.ok) {
+      setBusy(false);
+      setProgreso(null);
+      toast.error(r1.error);
+      return;
     }
+    const r1d = r1 as { ok: true; hallazgos: number; nuevos: number; actualizados: number; provider: string };
+    const resumenRefresco = `${r1d.hallazgos} hallazgos (${r1d.nuevos} nuevos, ${r1d.actualizados} actualizados) vía ${r1d.provider}`;
+    toast.success(`Descubrimiento real: ${resumenRefresco}`);
+    setProgreso({ etapa: 2, refresco: resumenRefresco });
+    const r2 = await runDiscoveryNow({ data: { token, fase: "exploracion" } });
+    const exp = r2.ok
+      ? (r2 as { exploracion?: { ok: boolean; verificados?: Array<{ nombre: string }>; propuestos?: number } }).exploracion
+      : undefined;
+    let resumenExploracion = "sin resultado";
+    if (exp?.ok && (exp.verificados?.length ?? 0) > 0) {
+      resumenExploracion = `${exp.verificados!.length} nicho(s) nuevo(s) verificado(s): ${exp.verificados!.map((v) => v.nombre).join(", ")}`;
+      toast.success(`Exploración: ${resumenExploracion}`);
+    } else if (exp?.ok) {
+      resumenExploracion = `${exp.propuestos ?? 0} candidato(s) revisados; ninguno llegó al mínimo de comunidades reales`;
+      toast.info(`Exploración: ${resumenExploracion}.`);
+    }
+    setProgreso({
+      etapa: 3,
+      refresco: resumenRefresco,
+      exploracion: resumenExploracion,
+      totalSeg: Math.round((Date.now() - t0) / 1000),
+    });
+    setBusy(false);
+    await cargar();
   }
 
   const descubiertos = resumen?.["descubierto"] ?? { total: 0, miembros: 0 };
@@ -649,8 +681,43 @@ function DiscoveryCard() {
         </div>
       )}
       <Button size="sm" variant="outline" disabled={busy} onClick={() => void descubrir()}>
-        <RefreshCw className="w-4 h-4 mr-1" /> {busy ? "Buscando en la red…" : "Buscar ahora en la red"}
+        <RefreshCw className={cn("w-4 h-4 mr-1", busy && "animate-spin")} />{" "}
+        {busy ? `Buscando en la red… (${segundos} s)` : "Buscar ahora en la red"}
       </Button>
+      {progreso && (
+        <div className="mt-3 w-full rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs space-y-1.5">
+          <div className="flex items-center gap-2">
+            {progreso.etapa === 1 ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            ) : (
+              <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
+            )}
+            <span>
+              <strong>Paso 1 de 2 — Refrescar los nichos conocidos</strong> en el índice web
+              {progreso.refresco ? `: ${progreso.refresco}` : "…"}
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            {progreso.etapa === 2 ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-600" />
+            ) : progreso.etapa === 3 ? (
+              <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
+            ) : (
+              <Clock className="w-3.5 h-3.5 text-slate-400" />
+            )}
+            <span>
+              <strong>Paso 2 de 2 — Explorar nichos nuevos</strong>: la IA propone giros y el índice
+              los verifica
+              {progreso.exploracion ? `: ${progreso.exploracion}` : progreso.etapa === 2 ? "…" : ""}
+            </span>
+          </div>
+          <div className="text-muted-foreground">
+            {busy
+              ? `Trabajando… lleva ${segundos} s. La búsqueda es real: cada consulta tarda lo que el índice tarda.`
+              : `Pasada completa en ${progreso.totalSeg ?? 0} s.`}
+          </div>
+        </div>
+      )}
     </Card>
   );
 }
