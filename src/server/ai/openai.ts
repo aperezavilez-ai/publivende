@@ -817,7 +817,7 @@ export async function proposeNicheCandidatesOpenAI(input: {
     const res = await client.chat.completions.create({
       model: getMeaiModel(),
       temperature: 0.6,
-      max_tokens: 900,
+      max_tokens: 1500,
       messages: [
         {
           role: "system",
@@ -828,7 +828,7 @@ export async function proposeNicheCandidatesOpenAI(input: {
           role: "user",
           content:
             `El catalogo de nichos de PubliVende ya tiene: ${input.existentes.join(", ")}. ` +
-            "Propone 6 giros de negocio locales mexicanos DISTINTOS a esos, donde existan comunidades " +
+            "Propone 10 giros de negocio locales mexicanos DISTINTOS a esos, donde existan comunidades " +
             "publicas de Facebook (grupos o paginas) con duenos de negocio buscando clientes: piensa en " +
             "oficios, servicios del hogar, celebraciones, cuidado personal, campo, transporte, educacion, " +
             "mascotas y otros giros de barrio que falten. Para cada uno da: nombre corto del giro, " +

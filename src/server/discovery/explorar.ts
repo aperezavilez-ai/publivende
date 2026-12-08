@@ -98,7 +98,7 @@ export async function explorarNichosNuevos(opts?: {
     .map((c) => ({ ...c, id: slugNicho(c.nombre) }))
     .filter((c) => c.id.length >= 3 && !idsConocidos.has(c.id))
     .filter((c, i, arr) => arr.findIndex((o) => o.id === c.id) === i)
-    .slice(0, opts?.maxCandidatos ?? 4);
+    .slice(0, opts?.maxCandidatos ?? 8);
 
   const presupuesto = { usadas: 0, max: CONSULTAS_POR_CANDIDATO * 10 };
   const verificados: ExploracionSummary["verificados"] = [];
