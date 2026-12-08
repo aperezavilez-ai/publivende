@@ -155,7 +155,7 @@ function CabinaDifusion() {
       if (!token) return;
       try {
         const res = await aiHealthFn({ data: { token } });
-        if (vivo && "ok" in res) setIaCaida(!res.ok);
+        if (vivo && "ok" in res) setIaCaida(!res.ok && !(res as { lento?: boolean }).lento);
       } catch {
         /* sin red contra el propio servidor: no se afirma nada */
       }

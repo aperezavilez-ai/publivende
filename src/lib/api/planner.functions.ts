@@ -447,6 +447,7 @@ export const aiHealthFn = createServerFn({ method: "POST" })
         ok: health.ok,
         checkedAt: health.checkedAt,
         ms: health.ms,
+        ...(health.lento ? { lento: true } : {}),
         ...(user.isAdmin && health.motivo ? { motivo: health.motivo } : {}),
         ...(imagen
           ? {

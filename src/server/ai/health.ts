@@ -7,12 +7,15 @@ export interface AiHealth {
   ok: boolean;
   checkedAt: string;
   ms: number;
+  /** El proveedor esta LENTO (timeout), no caido: veredicto ambar. */
+  lento?: boolean;
   /** Causa legible del fallo; SOLO se expone al administrador. */
   motivo?: string;
 }
 
 let cache: { at: number; health: AiHealth } | null = null;
-const CACHE_MS = 60_000;
+const CACHE_MS = 600_000;
+const CACHE_CORTO_MS = 60_000;
 
 /**
  * [SALUD IA — 2026-11-29] Sonda REAL del cerebro: hace una
@@ -21,12 +24,17 @@ const CACHE_MS = 60_000;
  * de esta sonda, si el proveedor no respondia, TODO degradaba
  * en silencio a plantillas deterministicas y el usuario nunca
  * sabia si hablaba con el cerebro o con el respaldo.
- * El resultado se guarda 60 s para no pagar una llamada por
- * cada vistazo a la Cabina.
+ * El veredicto bueno se guarda 10 minutos y el malo 60 s,
+ * para no pagar una llamada por cada vistazo a la Cabina ni
+ * dejar pegado un mal momento del proveedor.
+ * [LENTITUD — 2026-12-07] Un timeout NO es una caida: ME AI
+ * tuvo ratos de >30 s en la llamada minima y luego volvio a
+ * 5 s. El timeout se reporta como veredicto LENTO (ambar) y
+ * solo un error duro (llave, 403, modelo) es SIN RESPUESTA.
  */
 export async function probeAiHealth(force = false): Promise<AiHealth> {
   const now = Date.now();
-  if (!force && cache && now - cache.at < CACHE_MS) return cache.health;
+  if (!force && cache && now - cache.at < (cache.health.ok ? CACHE_MS : CACHE_CORTO_MS)) return cache.health;
 
   let health: AiHealth;
   if (!isRealAIEnabled()) {
@@ -59,11 +67,12 @@ export async function probeAiHealth(force = false): Promise<AiHealth> {
       };
     } catch (e) {
       const base = e instanceof Error ? e.message.slice(0, 120) : "Error desconocido de IA.";
+      const esTimeout = /timed out|timeout/i.test(base);
       // Si la llamada fallo, la sonda pregunta al proveedor que
       // modelos SI acepta esta llave (con la misma llave, en el
       // servidor): el admin elige con el dato, no adivinando.
       let modelos = "";
-      try {
+      if (!esTimeout) try {
         const catalogo = new OpenAI({
           apiKey: getMeaiKey(),
           baseURL: "https://api.meai.cloud/v1",
@@ -76,12 +85,21 @@ export async function probeAiHealth(force = false): Promise<AiHealth> {
       } catch {
         /* el catalogo es un extra: si falla, queda la causa original */
       }
-      health = {
-        ok: false,
-        checkedAt: new Date().toISOString(),
-        ms: Date.now() - t0,
-        motivo: (base + modelos).slice(0, 400),
-      };
+      health = esTimeout
+        ? {
+            ok: false,
+            lento: true,
+            checkedAt: new Date().toISOString(),
+            ms: Date.now() - t0,
+            motivo:
+              "El proveedor esta LENTO: no contesto una llamada minima en 30 s. No es una caida: la Cabina espera minutos y reintenta, asi que puede tardar pero trabaja. Si persiste por horas, es el proveedor (ME AI), no Publivende.",
+          }
+        : {
+            ok: false,
+            checkedAt: new Date().toISOString(),
+            ms: Date.now() - t0,
+            motivo: (base + modelos).slice(0, 400),
+          };
     }
   }
 

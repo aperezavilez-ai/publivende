@@ -77,6 +77,7 @@ function RedPage() {
     checkedAt: string;
     ms: number;
     motivo?: string;
+    lento?: boolean;
     imagen?: { ok: boolean; checkedAt: string; ms: number; motivo?: string };
   } | null>(null);
   // [SALUD DE LA RED — 2026-11-30] Sonda real de los tokens de las
@@ -226,18 +227,26 @@ function RedPage() {
             "mb-4 flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2 text-xs",
             saludIa.ok
               ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-              : "border-red-300 bg-red-50 text-red-800",
+              : saludIa.lento
+                ? "border-amber-300 bg-amber-50 text-amber-800"
+                : "border-red-300 bg-red-50 text-red-800",
           )}
         >
-          <span className={cn("h-2 w-2 rounded-full", saludIa.ok ? "bg-emerald-500" : "bg-red-500")} />
+          <span className={cn("h-2 w-2 rounded-full", saludIa.ok ? "bg-emerald-500" : saludIa.lento ? "bg-amber-500" : "bg-red-500")} />
           {saludIa.ok ? (
             <span>
               IA de marketing: <strong>respondiendo</strong> ({saludIa.ms} ms, sonda de las{" "}
               {new Date(saludIa.checkedAt).toLocaleTimeString("es-MX")})
             </span>
+          ) : saludIa.lento ? (
+            <span>
+              IA de marketing: <strong>TARDANDO</strong> — el proveedor está lento (no contestó en
+              30 s); no es una caída: la Cabina sigue trabajando con esperas largas.
+              {saludIa.motivo ? ` ${saludIa.motivo}` : ""}
+            </span>
           ) : (
             <span>
-              IA de marketing: <strong>SIN RESPUESTA</strong> — el proveedor no contestó una llamada mínima en 30 s; la Cabina puede tardar o caer a respuestas básicas.
+              IA de marketing: <strong>SIN RESPUESTA</strong> — el proveedor rechazó la llamada.
               {saludIa.motivo ? ` Causa: ${saludIa.motivo}` : ""}
             </span>
           )}
