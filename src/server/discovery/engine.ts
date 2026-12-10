@@ -125,10 +125,29 @@ export interface DiscoverySummary {
   ok: true;
   provider: string;
   consultas: number;
+  consultasFallidas: number;
+  errorProveedor?: string;
   hallazgos: number;
   nuevos: number;
   actualizados: number;
   porNicho: Record<string, number>;
+}
+
+/**
+ * [INDICE HONESTO — 2026-12-10] El presupuesto de la pasada lleva
+ * tambien la salud del indice: cuantas consultas FALLARON y la
+ * causa de la ultima. Antes cada fallo se tragaba en silencio y
+ * una busqueda muerta se leia igual que un mercado vacio: el
+ * 2026-12-08 la llave equivocada de Brave dejo 10 dias de ceros
+ * y 8 nichos condenados con veredictos falsos. Ahora el fallo
+ * viaja hasta el panel y hasta la exploracion, que sin respuesta
+ * del indice NO juzga.
+ */
+export interface PresupuestoBusqueda {
+  usadas: number;
+  max: number;
+  fallidas: number;
+  ultimoError?: string;
 }
 
 export interface ComunidadHallada {
@@ -151,7 +170,7 @@ type SearchCfg = { provider: "serpapi" | "brave"; apiKey: string };
 export async function buscarComunidades(
   niche: { nombre: string; keywords: string[] },
   cfg: SearchCfg,
-  presupuesto: { usadas: number; max: number },
+  presupuesto: PresupuestoBusqueda,
 ): Promise<Map<string, ComunidadHallada>> {
   const search = cfg.provider === "serpapi" ? searchSerpApi : searchBrave;
   const candidates = new Map<string, ComunidadHallada>();
@@ -161,8 +180,14 @@ export async function buscarComunidades(
     let hits: SearchHit[] = [];
     try {
       hits = await search(cfg.apiKey, q);
-    } catch {
-      continue; // un fallo de consulta no detiene la pasada ni inventa datos
+    } catch (e) {
+      // Un fallo de consulta no detiene la pasada ni inventa datos,
+      // pero ya NO se traga: queda contado y con su causa en el
+      // presupuesto, para que el resumen lo declare.
+      presupuesto.fallidas++;
+      presupuesto.ultimoError =
+        e instanceof Error ? e.message.slice(0, 120) : "Error de busqueda desconocido";
+      continue;
     }
     for (const hit of hits) {
       const cls = classifyFacebookUrl(hit.url);
@@ -253,7 +278,7 @@ export async function runDiscovery(opts?: {
     ? niches.filter((n) => opts.nicheIds?.includes(n.id))
     : niches;
 
-  const presupuesto = { usadas: 0, max: opts?.maxQueries ?? 30 };
+  const presupuesto: PresupuestoBusqueda = { usadas: 0, max: opts?.maxQueries ?? 30, fallidas: 0 };
   let nuevos = 0;
   let actualizados = 0;
   const porNicho: Record<string, number> = {};
@@ -271,6 +296,8 @@ export async function runDiscovery(opts?: {
     ok: true,
     provider: cfg.provider,
     consultas: presupuesto.usadas,
+    consultasFallidas: presupuesto.fallidas,
+    ...(presupuesto.fallidas > 0 ? { errorProveedor: presupuesto.ultimoError } : {}),
     hallazgos: Object.values(porNicho).reduce((a, b) => a + b, 0),
     nuevos,
     actualizados,

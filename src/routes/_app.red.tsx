@@ -608,20 +608,50 @@ function DiscoveryCard() {
       toast.error(r1.error);
       return;
     }
-    const r1d = r1 as { ok: true; hallazgos: number; nuevos: number; actualizados: number; provider: string };
-    const resumenRefresco = `${r1d.hallazgos} hallazgos (${r1d.nuevos} nuevos, ${r1d.actualizados} actualizados) vía ${r1d.provider}`;
+    const r1d = r1 as {
+      ok: true;
+      hallazgos: number;
+      nuevos: number;
+      actualizados: number;
+      provider: string;
+      consultasFallidas?: number;
+      errorProveedor?: string;
+    };
+    // [INDICE HONESTO — 2026-12-10] Si el indice fallo consultas, la
+    // linea lo declara con la causa: un cero con el proveedor caido
+    // no se lee igual que un cero de mercado vacio.
+    const avisoFalloRefresco = r1d.consultasFallidas
+      ? ` · ${r1d.consultasFallidas} consulta(s) fallaron (${r1d.errorProveedor ?? "sin causa"})`
+      : "";
+    const resumenRefresco = `${r1d.hallazgos} hallazgos (${r1d.nuevos} nuevos, ${r1d.actualizados} actualizados) vía ${r1d.provider}${avisoFalloRefresco}`;
     toast.success(`Descubrimiento real: ${resumenRefresco}`);
     setProgreso({ etapa: 2, refresco: resumenRefresco });
     const r2 = await runDiscoveryNow({ data: { token, fase: "exploracion" } });
     const exp = r2.ok
-      ? (r2 as { exploracion?: { ok: boolean; verificados?: Array<{ nombre: string }>; propuestos?: number } }).exploracion
+      ? (r2 as {
+          exploracion?: {
+            ok: boolean;
+            verificados?: Array<{ nombre: string }>;
+            propuestos?: number;
+            propuestasIa?: number;
+            sinJuzgar?: Array<{ nombre: string; causa: string }>;
+          };
+        }).exploracion
       : undefined;
     let resumenExploracion = "sin resultado";
     if (exp?.ok && (exp.verificados?.length ?? 0) > 0) {
       resumenExploracion = `${exp.verificados!.length} nicho(s) nuevo(s) verificado(s): ${exp.verificados!.map((v) => v.nombre).join(", ")}`;
       toast.success(`Exploración: ${resumenExploracion}`);
     } else if (exp?.ok) {
-      resumenExploracion = `${exp.propuestos ?? 0} candidato(s) revisados; ninguno llegó al mínimo de comunidades reales`;
+      // [INDICE HONESTO — 2026-12-10] La linea declara cuanto
+      // propuso la IA y si alguien quedo SIN JUZGAR porque el
+      // indice no respondio: ese cero no es veredicto de mercado.
+      const sinJuzgar = exp.sinJuzgar ?? [];
+      resumenExploracion =
+        `${exp.propuestos ?? 0} candidato(s) revisados (la IA propuso ${exp.propuestasIa ?? 0} giro(s) nuevos)` +
+        (sinJuzgar.length > 0
+          ? `; ${sinJuzgar.length} sin juzgar: ${sinJuzgar[0].causa}`
+          : "; ninguno llegó al mínimo de comunidades reales");
       toast.info(`Exploración: ${resumenExploracion}.`);
     }
     setProgreso({

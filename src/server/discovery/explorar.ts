@@ -2,7 +2,7 @@ import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/server/db";
 import { getSearchConfig } from "@/server/config";
 import { proposeNicheCandidatesOpenAI } from "@/server/ai/openai";
-import { buscarComunidades, guardarComunidades } from "./engine";
+import { buscarComunidades, guardarComunidades, type PresupuestoBusqueda } from "./engine";
 
 /**
  * [EXPLORACION DE NICHOS — 2026-12-07] El mapa de nichos deja de
@@ -23,6 +23,18 @@ import { buscarComunidades, guardarComunidades } from "./engine";
  *    fuente y evidencia. El que no llega queda registrado como
  *    explorado-sin-respaldo (activo = false) y no se reintenta:
  *    proponer no es afirmar, y el mapa solo crece con evidencia.
+ *
+ * [INDICE HONESTO — 2026-12-10] La regla de no-reintento protege
+ * veredictos REALES, y un veredicto exige que el indice haya
+ * respondido: si TODAS las consultas de un candidato fallaron
+ * (llave mala, proveedor caido), el candidato queda SIN JUZGAR —
+ * su fila se retira y el resumen lo declara con la causa — en
+ * vez de condenarlo con un cero falso. El 2026-12-08 la llave
+ * equivocada de Brave condeno asi a los 8 giros semilla; esas
+ * tumbas se borraron a mano y esta es la compuerta que impide
+ * que se repita. El resumen tambien declara cuantas propuestas
+ * crudas dio la IA, para que un «0 revisados» nunca mas esconda
+ * si la IA hablo o no.
  *
  * Los nichos activados aqui entran a market_niches y el refresco
  * semanal los mantiene como a los demas. La clasificacion de
@@ -66,9 +78,13 @@ export function slugNicho(nombre: string): string {
 export interface ExploracionSummary {
   ok: true;
   propuestos: number;
+  propuestasIa: number;
   verificados: Array<{ id: string; nombre: string; comunidades: number }>;
   sinRespaldo: Array<{ id: string; nombre: string; comunidades: number }>;
+  sinJuzgar: Array<{ id: string; nombre: string; causa: string }>;
   consultas: number;
+  consultasFallidas: number;
+  errorProveedor?: string;
 }
 
 export async function explorarNichosNuevos(opts?: {
@@ -100,9 +116,14 @@ export async function explorarNichosNuevos(opts?: {
     .filter((c, i, arr) => arr.findIndex((o) => o.id === c.id) === i)
     .slice(0, opts?.maxCandidatos ?? 8);
 
-  const presupuesto = { usadas: 0, max: CONSULTAS_POR_CANDIDATO * 10 };
+  const presupuesto: PresupuestoBusqueda = {
+    usadas: 0,
+    max: CONSULTAS_POR_CANDIDATO * 10,
+    fallidas: 0,
+  };
   const verificados: ExploracionSummary["verificados"] = [];
   const sinRespaldo: ExploracionSummary["sinRespaldo"] = [];
+  const sinJuzgar: ExploracionSummary["sinJuzgar"] = [];
   const now = new Date();
   const fecha = now.toISOString().slice(0, 10);
 
@@ -122,7 +143,26 @@ export async function explorarNichosNuevos(opts?: {
       })
       .onConflictDoNothing();
 
+    const usadasAntes = presupuesto.usadas;
+    const fallidasAntes = presupuesto.fallidas;
     const halladas = await buscarComunidades(cand, cfg, presupuesto);
+    const intentadas = presupuesto.usadas - usadasAntes;
+    const fallidasCand = presupuesto.fallidas - fallidasAntes;
+    if (intentadas === 0 || fallidasCand >= intentadas) {
+      // El indice no respondio para este candidato (o se acabo el
+      // presupuesto): NO hay veredicto. Se retira la fila recien
+      // creada para no dejar una tumba falsa y se declara la causa.
+      await db.delete(schema.marketNiches).where(eq(schema.marketNiches.id, cand.id));
+      sinJuzgar.push({
+        id: cand.id,
+        nombre: cand.nombre,
+        causa:
+          intentadas === 0
+            ? "se agoto el presupuesto de consultas de la pasada"
+            : `el indice no respondio (${presupuesto.ultimoError ?? "sin causa"})`,
+      });
+      continue;
+    }
     if (halladas.size > 0) {
       await guardarComunidades(cand.id, halladas, cfg, now);
     }
@@ -149,8 +189,12 @@ export async function explorarNichosNuevos(opts?: {
   return {
     ok: true,
     propuestos: candidatos.length,
+    propuestasIa: deIa.length,
     verificados,
     sinRespaldo,
+    sinJuzgar,
     consultas: presupuesto.usadas,
+    consultasFallidas: presupuesto.fallidas,
+    ...(presupuesto.fallidas > 0 ? { errorProveedor: presupuesto.ultimoError } : {}),
   };
 }
