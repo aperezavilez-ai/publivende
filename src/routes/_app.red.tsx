@@ -118,6 +118,7 @@ function RedPage() {
           checkedAt: res.checkedAt,
           ms: res.ms,
           motivo: "motivo" in res ? res.motivo : undefined,
+          lento: "lento" in res ? res.lento : undefined,
           imagen: "imagen" in res ? res.imagen : undefined,
         });
       }
