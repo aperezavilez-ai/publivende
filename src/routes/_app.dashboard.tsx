@@ -125,9 +125,10 @@ function fuenteDesdeMeta(meta: SourceMetadata): PlanFuente {
     video: videoReal,
     mediaTipo: meta.mediaType === "video" ? "video" : meta.mediaUrl ? "imagen" : "texto",
     // [DETECCION AUTOMATICA — 2026-12-05] El link es un video de
-    // plataforma sin archivo: el plan lo declara y el
-    // distribuidor ajusta las cuatro redes con el video
-    // generado de la portada.
+    // plataforma sin archivo: el plan lo declara y, por la
+    // [REGLA DE FIDELIDAD — 2026-12-10], el distribuidor lo
+    // respeta: portada como tarjeta en Facebook e Instagram y
+    // TikTok/YouTube en espera del archivo real.
     esVideoPagina: meta.esVideoPagina || undefined,
   };
 }
@@ -1079,11 +1080,14 @@ function CabinaDifusion() {
               )}
             </div>
           </div>
-          {/* [DIAGNOSTICO] La huella de la importacion, visible:
-              que llave leyo el post y si el video real llego. */}
+          {/* [FIDELIDAD — 2026-12-10] El aviso de importacion en
+              UNA linea corta y verdadera. La huella cruda de Meta
+              (el muro de errores que se leia como un rechazo) ya
+              no llega a la Cabina: vive en el registro del
+              servidor. */}
           {fuenteActual.importDiag && (
             <p className="mt-3 break-words rounded-md bg-muted/60 p-2 text-[11px] leading-relaxed text-muted-foreground">
-              Diagnóstico de importación: {fuenteActual.importDiag}
+              {fuenteActual.importDiag}
             </p>
           )}
         </Card>

@@ -88,6 +88,11 @@ export const redistributePost = createServerFn({ method: "POST" })
       copyPorRed: post.copyPorRed ?? undefined,
       mediaUrl: post.mediaUrl,
       mediaType: post.tipo as "imagen" | "video" | "texto",
+      // [REGLA DE FIDELIDAD — 2026-12-10] La redistribucion tambien
+      // pasa el link original: sin el, el distribuidor no puede
+      // saber que el post es un video de plataforma y la regla
+      // (no fabricar un video en su lugar) se saltaba por aqui.
+      linkUrl: post.sourceUrl ?? undefined,
       trackingSlug: post.trackingSlug,
       nichoLabel: post.nichoLabel ?? undefined,
     });

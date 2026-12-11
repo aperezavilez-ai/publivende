@@ -630,6 +630,20 @@ function redesForMedia(
   return channels.filter((c) => redLlegaConMotor(c.red, mediaTipo)).map((c) => c.red);
 }
 
+// [REGLA DE FIDELIDAD — 2026-12-10, orden de Luis] Un link que ES
+// un video de plataforma no trae el archivo, solo su portada, y
+// Publivende no fabrica un video en lugar del real: el plan de
+// ese post sale solo en Facebook e Instagram (la portada como
+// tarjeta, con el link en el texto) y TikTok/YouTube quedan
+// declarados en espera del archivo — si el cliente lo adjunta,
+// la fuente ya es video real y llega a las cuatro. El
+// distribuidor (expand.ts) aplica la misma regla al publicar,
+// para que ningun camino la salte.
+function redesFidelidad(redes: Red[], fuente: PlanFuente): Red[] {
+  if (!fuente.esVideoPagina) return redes;
+  return redes.filter((r) => r === "facebook" || r === "instagram");
+}
+
 /* ------------------------------------------------------------------ */
 /* Aprendizaje: el mejor horario REAL del usuario (sus métricas)       */
 /* ------------------------------------------------------------------ */
@@ -1062,6 +1076,10 @@ export async function buildWeek(opts: {
     const filtradas = redes.filter((r) => opts.redesElegidas!.includes(r));
     if (filtradas.length) redes = filtradas;
   }
+  // [REGLA DE FIDELIDAD — 2026-12-10] Video de plataforma: el
+  // plan solo programa Facebook e Instagram; TikTok y YouTube
+  // quedan en espera del archivo real, declarado en la nota.
+  redes = redesFidelidad(redes, fuente);
   // [ALCANCE REAL] La semana ya no hereda el «potencial» del banco
   // sembrado: su alcance es el de la Red oficial medida de las APIs.
   const real = await getAlcanceRealRed();
@@ -1109,7 +1127,7 @@ export async function buildWeek(opts: {
     nota =
       "Sin imagen ni video, esta semana sale solo en Facebook. Adjunta tu imagen con el clip del chat y sale en las cuatro redes: en TikTok y YouTube como el video que genero de tu imagen.";
   } else if (mediaTipo === "imagen" && fuente.esVideoPagina) {
-    nota = "Es un link de video: su plataforma no entrega el archivo a ninguna app, así que las cuatro redes salen con el video que genero de su portada — Facebook como video nativo, Instagram como Reel, TikTok y YouTube como video — con el link original en el texto. Si el video es tuyo, adjunta el archivo con el clip del chat y sale el video real, con su audio, en las cuatro redes.";
+    nota = "Es un link de video: su plataforma no entrega el archivo a ninguna app, solo su portada — y Publivende no fabrica un video en lugar del real. Sale en Facebook e Instagram con su portada como tarjeta y el link original en el texto; TikTok y YouTube quedan en espera del archivo. Si el video es tuyo, adjunta el archivo con el clip del chat y sale el video real, con su audio, en las cuatro redes.";
   } else if (mediaTipo === "imagen") {
     nota = "Con imagen sale en las cuatro redes: Facebook e Instagram con tu imagen, y TikTok y YouTube con el video que genero de esa misma imagen.";
   }
@@ -1223,7 +1241,7 @@ export async function preparePublishNow(opts: {
       : fuenteConImagen.imagen
         ? "imagen"
         : "texto";
-  const redes = redesForMedia(mediaTipo, channels);
+  const redes = redesFidelidad(redesForMedia(mediaTipo, channels), fuenteConImagen);
   const cuentaPrincipal = channels.find((c) => c.red === redes[0])?.nombre ?? "PubliVende";
   const built = await buildCopy({
     fuente: fuenteConImagen,
@@ -1285,7 +1303,7 @@ export function planTexto(p: PlanPropuesta, tzOffsetMin: number, encabezado: str
   const medio = f.video
     ? "video real (el archivo si llego en la captacion)"
     : f.mediaTipo === "video" || f.esVideoPagina
-      ? "un VIDEO de plataforma: la plataforma no entrega su archivo a ninguna app, solo su portada — las cuatro redes salen con el video que el motor genera de esa portada (Facebook como video nativo, Instagram como Reel, TikTok y YouTube como video) y el link original en el texto; para difundir el video real con su audio, adjunta el archivo con el clip del chat"
+      ? "un VIDEO de plataforma: la plataforma no entrega su archivo a ninguna app, solo su portada — y Publivende no fabrica un video en su lugar: Facebook e Instagram salen con la portada como tarjeta y el link original en el texto, y TikTok y YouTube quedan en espera del archivo real; para difundir el video real con su audio, adjunta el archivo con el clip del chat"
       : f.imagen || f.mediaTipo === "imagen"
         ? "imagen"
         : "solo texto";

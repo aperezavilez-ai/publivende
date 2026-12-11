@@ -66,25 +66,27 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
   const hubChannels = await listHubChannels().catch(() => []);
 
   // [MOTOR COMPLETO — 2026-11-29] TikTok y YouTube solo aceptan
-  // archivo de video: si la fuente es una imagen, el motor genera
-  // el video desde esa imagen UNA vez y esas redes lo reciben
-  // ajustado a su formato; Facebook e Instagram reciben la
-  // imagen tal cual. Si la generacion falla, esas dos redes
-  // reportan su error real y las demas publican igual.
-  // [AJUSTE POR RED — 2026-12-05] Si el link es la PAGINA de un
-  // video (YouTube, TikTok, un reel: la plataforma no entrega el
-  // archivo, solo la portada), el ajuste es a las CUATRO redes:
-  // el video generado de la portada sale tambien en Facebook
-  // como video nativo reproducible y en Instagram como Reel —
-  // ya no como tarjeta de link ni como foto quieta. El link
-  // original viaja en el texto, como siempre. Si la generacion
-  // falla, Facebook e Instagram caen a la imagen de hoy (con su
-  // tarjeta de link) y TikTok/YouTube registran su fallo.
+  // archivo de video: si la fuente es una FOTO, el motor genera
+  // el video desde esa foto UNA vez y esas redes lo reciben
+  // ajustado a su formato; Facebook e Instagram reciben la foto
+  // tal cual, con su texto. Si la generacion falla, esas dos
+  // redes reportan su error real y las demas publican igual.
+  // [REGLA DE FIDELIDAD — 2026-12-10, orden de Luis] Si el link
+  // ES un video de plataforma (YouTube, TikTok, un reel), la
+  // plataforma no entrega el archivo — solo su portada — y
+  // Publivende NO fabrica un video en lugar del real: eso era
+  // el ajuste del 2026-12-05 y queda retirado. El post se
+  // respeta como lo que es: Facebook e Instagram salen con la
+  // portada como tarjeta y el link original en el texto, y
+  // TikTok/YouTube quedan en espera declarada del archivo real
+  // (si el cliente lo adjunta en la Cabina, la fuente ya es
+  // video real y llega intacto a las cuatro redes).
   const esVideoPagina =
     input.mediaType === "imagen" && !!input.linkUrl && esUrlDeVideo(input.linkUrl);
   const necesitaVideoDeImagen =
     input.mediaType === "imagen" &&
-    (esVideoPagina || input.redes.some((r) => r === "tiktok" || r === "youtube"));
+    !esVideoPagina &&
+    input.redes.some((r) => r === "tiktok" || r === "youtube");
   let videoDeImagen: string | null = null;
   let errorVideoDeImagen: string | null = null;
   if (necesitaVideoDeImagen) {
@@ -96,14 +98,12 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
     }
   }
   const mediaDeRed = (red: Red): { mediaUrl: string; mediaType: "imagen" | "video" } =>
-    input.mediaType === "imagen" && esVideoPagina && videoDeImagen
-      ? { mediaUrl: videoDeImagen, mediaType: "video" }
-      : (red === "tiktok" || red === "youtube") && input.mediaType === "imagen"
-        ? { mediaUrl: videoDeImagen ?? "", mediaType: "video" }
-        : {
-            mediaUrl: publicMedia || input.mediaUrl,
-            mediaType: input.mediaType === "video" ? "video" : "imagen",
-          };
+    (red === "tiktok" || red === "youtube") && input.mediaType === "imagen" && !esVideoPagina
+      ? { mediaUrl: videoDeImagen ?? "", mediaType: "video" }
+      : {
+          mediaUrl: publicMedia || input.mediaUrl,
+          mediaType: input.mediaType === "video" ? "video" : "imagen",
+        };
 
   // 1. Distribución en Redes Seleccionadas (Canales Oficiales PubliVende + Sincronización Personal)
   // [PUBLICACION EN PARALELO — 2026-12-01] Las redes son
@@ -126,6 +126,28 @@ export async function expandDistribution(input: ExpandDistributionInput): Promis
     const mias: PublishSurfaceResult[] = [];
     let redPublished = false;
     const md = mediaDeRed(red);
+
+    // [REGLA DE FIDELIDAD — 2026-12-10] Un video de plataforma no
+    // se sustituye con un video fabricado de su portada: TikTok y
+    // YouTube quedan en espera del archivo real, declarado en el
+    // registro con su causa (no es un fallo del motor: es la
+    // regla). Facebook e Instagram si salen, con la portada.
+    if ((red === "tiktok" || red === "youtube") && esVideoPagina) {
+      const err =
+        "Es un video de plataforma: la plataforma no entrega el archivo y Publivende no fabrica un video en su lugar. Esta red queda en espera del video real (adjuntalo con el clip en la Cabina).";
+      mias.push({ red, surface: "video", ok: false, error: err, channel_name: "Red PubliVende" });
+      await recordDistribution(
+        input.userId,
+        input.postId,
+        `motor:${red}:video`,
+        "Red PubliVende",
+        undefined,
+        undefined,
+        "failed",
+        err,
+      );
+      return mias;
+    }
 
     // [MOTOR COMPLETO] Sin video generado no hay nada que mandar
     // a TikTok/YouTube: su fallo queda registrado con la causa.

@@ -224,7 +224,9 @@ export async function fetchMetadataFromLink(
           title: graph.title,
           linkDescription: graph.caption,
           importSource: "graph_api",
-          importDiag: (graph as { huella?: string }).huella,
+          // [FIDELIDAD — 2026-12-10] El archivo real llego: no hay
+          // nada que diagnosticarle al cliente.
+          importDiag: undefined,
         };
       }
 
@@ -249,7 +251,12 @@ export async function fetchMetadataFromLink(
           title: graph.title,
           linkDescription: graph.caption,
           importSource: "graph_api",
-          importDiag: (graph as { huella?: string }).huella,
+          // [FIDELIDAD — 2026-12-10] Si era un video, lo capturado
+          // es solo su portada y el cliente lo lee en UNA linea;
+          // la huella cruda de Meta ya no viaja a la Cabina.
+          importDiag: isVideo
+            ? "Facebook no entrego el archivo del video; se capturo su portada."
+            : undefined,
         };
       }
 
@@ -268,7 +275,9 @@ export async function fetchMetadataFromLink(
           title: graph.title,
           linkDescription: graph.caption,
           importSource: "graph_api",
-          importDiag: (graph as { huella?: string }).huella,
+          // El fetchWarning de arriba ya declara lo que falto;
+          // sin diagnostico crudo para el cliente.
+          importDiag: undefined,
         };
       }
       if (!graph.ok) {
@@ -356,6 +365,12 @@ export async function fetchMetadataFromLink(
         ? linkDescription
         : caption || undefined;
 
+    if (graphHuella) {
+      // [FIDELIDAD — 2026-12-10] El detalle tecnico de la Graph
+      // vive en el registro del servidor, no en la Cabina.
+      console.warn("[import] huella Graph:", graphHuella);
+    }
+
     return {
       ...base(),
       originalCaption: caption || previewDescription || (resolvedPageName ? `Contenido de ${resolvedPageName}` : ""),
@@ -372,8 +387,10 @@ export async function fetchMetadataFromLink(
       coverUrl: video ? image : undefined,
       // [DETECCION AUTOMATICA — 2026-12-05] Sin archivo pero con
       // forma de video (YouTube, TikTok, reel, short): el link ES
-      // un video de plataforma y el distribuidor lo ajusta a cada
-      // red con el video generado de esta portada.
+      // un video de plataforma. [REGLA DE FIDELIDAD — 2026-12-10]
+      // El distribuidor lo respeta como lo que es: portada como
+      // tarjeta en Facebook e Instagram, y TikTok/YouTube en
+      // espera del archivo real — nunca un video fabricado.
       esVideoPagina: !video && esUrlDeVideo(normalized) ? true : undefined,
       fetchedFromLink: useful,
       needsManualInput: !hasAll,
@@ -385,7 +402,13 @@ export async function fetchMetadataFromLink(
       title: platform === "youtube" ? (previewTitle ?? caption).slice(0, 70) : previewTitle,
       linkDescription: previewDescription,
       importSource: "og_scrape",
-      importDiag: graphHuella,
+      // [FIDELIDAD — 2026-12-10] La huella cruda de la Graph (el
+      // muro de errores de Meta que el cliente leia como un
+      // rechazo) queda SOLO en el registro del servidor; a la
+      // Cabina viaja una linea corta y verdadera.
+      importDiag: graphHuella
+        ? "Meta no dejo leer el post directo; se trabajo con su portada publica."
+        : undefined,
     };
   } catch {
     if (platform === "facebook") {
