@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { resolveAppBaseUrl } from "@/lib/app-url";
 import { getDb, schema } from "@/server/db";
+import { fetchEgreso } from "@/server/security/egress";
+import { urlMediaFirmada } from "@/server/security/media-sign";
 
 const BOT_AGENTS = [
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
@@ -24,38 +26,63 @@ function needsProxy(url: string): boolean {
   return /fbcdn\.net|facebook\.com|instagram\.com|cdninstagram\.com/i.test(url);
 }
 
-const FALLBACK_SERVICE_ROLE_KEY =
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNraW1qemZhamFpaGFlcWZndG9qIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImlhdCI6MTc4MTI5NDUwOCwiZXhwIjoyMDk2ODcwNTA4fQ.aKN4LeFNB1fRsNEQxmKTP7pU00Zqh7DzUAW0YsaddIo";
+// [CENTINELA FASE 1 — 2026-12-10] La llave service_role vive
+// SOLO en la variable de entorno: sin respaldo escrito en el
+// codigo y sin caer a la llave anon. Si falta, el hospedaje
+// falla cerrado (devuelve null y el llamador lo declara).
+function getServiceRoleKey(): string | null {
+  return process.env.SUPABASE_SERVICE_ROLE_KEY || null;
+}
 
 async function fetchRemote(url: string): Promise<{ buffer: Buffer; mime: string } | null> {
   const isFacebook = /fbcdn\.net|facebook\.com|instagram\.com/i.test(url);
   for (const agent of BOT_AGENTS) {
-    try {
-      const res = await fetch(url, {
-        redirect: "follow",
-        headers: {
-          "User-Agent": agent,
-          Accept: "image/*,video/*,*/*",
-          ...(isFacebook ? { Referer: "https://www.facebook.com/" } : {}),
-        },
-      });
-      if (!res.ok) continue;
-      const mime = res.headers.get("content-type")?.split(";")[0]?.trim() ?? "image/jpeg";
-      if (!mime.startsWith("image/") && !mime.startsWith("video/")) continue;
-      const buffer = Buffer.from(await res.arrayBuffer());
-      if (buffer.length < 10) continue;
-      return { buffer, mime };
-    } catch {
-      /* siguiente agente */
-    }
+    // [CENTINELA FASE 2 — SSRF, 2026-12-10] La descarga remota
+    // pasa por la politica unica de egreso: nada de IPs internas
+    // ni de metadata, DNS y redirecciones validados, topes de
+    // tamano (60 MB, sobre el limite de producto de 50) y tiempo.
+    const r = await fetchEgreso(url, {
+      headers: {
+        "User-Agent": agent,
+        Accept: "image/*,video/*,*/*",
+        ...(isFacebook ? { Referer: "https://www.facebook.com/" } : {}),
+      },
+      maxBytes: 60 * 1024 * 1024,
+    });
+    if (!r.ok) continue;
+    const mime = r.contentType || "image/jpeg";
+    if (!mime.startsWith("image/") && !mime.startsWith("video/")) continue;
+    if (r.buffer.length < 10) continue;
+    return { buffer: r.buffer, mime };
   }
   return null;
+}
+
+// [CENTINELA FASE 3 — vuln-0006, 2026-12-10] Lista blanca de
+// tipos al ENTRAR: un data URL text/html (o un SVG con guion)
+// hospedado se servia despues desde el origen de la app como
+// pagina viva. Solo imagen y video reales de los flujos de la
+// Cabina; todo lo demas se rechaza aqui, en la unica entrada.
+const MIME_PERMITIDOS = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+]);
+
+export function esMimePermitido(mime: string): boolean {
+  return MIME_PERMITIDOS.has(mime.toLowerCase());
 }
 
 function parseDataUrl(dataUrl: string): { buffer: Buffer; mime: string } | null {
   const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
   if (!match) return null;
-  const mime = match[1];
+  const mime = match[1].toLowerCase();
+  if (!esMimePermitido(mime)) return null;
   const buffer = Buffer.from(match[2], "base64");
   if (buffer.length < 10) return null;
   return { buffer, mime };
@@ -68,10 +95,7 @@ async function uploadToSupabaseStorage(
   fileId: string,
 ): Promise<string | null> {
   const supabaseUrl = process.env.SUPABASE_URL || "https://ckimjzfajaihaeqfgtoj.supabase.co";
-  const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    FALLBACK_SERVICE_ROLE_KEY;
+  const serviceKey = getServiceRoleKey();
 
   if (!supabaseUrl || !serviceKey) return null;
 
@@ -114,7 +138,9 @@ async function storeBuffer(userId: string, buffer: Buffer, mime: string, appUrl:
     return `data:${mime};base64,${buffer.toString("base64")}`;
   }
 
-  // Fallback: guardar en BD local
+  // Fallback: guardar en BD local. La URL nace FIRMADA y con
+  // caducidad (ver server/security/media-sign): sin firma
+  // valida la ruta no sirve el archivo.
   const db = getDb();
   await db.insert(schema.hostedMedia).values({
     id,
@@ -122,7 +148,7 @@ async function storeBuffer(userId: string, buffer: Buffer, mime: string, appUrl:
     mimeType: mime,
     dataBase64: buffer.toString("base64"),
   });
-  return `${appUrl}/api/media/${id}`;
+  return urlMediaFirmada(appUrl, id);
 }
 
 /** Convierte media local/CDN en URL pública en publivende-media para Graph API / TikTok / YouTube. */
@@ -167,10 +193,7 @@ export async function crearSubidaFirmada(
   mime: string,
 ): Promise<{ signedUrl: string; publicUrl: string } | null> {
   const supabaseUrl = process.env.SUPABASE_URL || "https://ckimjzfajaihaeqfgtoj.supabase.co";
-  const serviceKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_ANON_KEY ||
-    FALLBACK_SERVICE_ROLE_KEY;
+  const serviceKey = getServiceRoleKey();
   if (!supabaseUrl || !serviceKey) return null;
 
   try {

@@ -32,7 +32,11 @@ export function getWhatsAppConfig() {
   const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID;
   const verifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
   if (!token || !phoneNumberId) return null;
-  return { token, phoneNumberId, verifyToken: verifyToken ?? "publivende_verify" };
+  // [CENTINELA FASE 3 — 2026-12-10] Sin token de verificacion por
+  // defecto: el valor conocido y publico que vivia aqui dejaba
+  // que cualquiera verificara un webhook falso. Sin la variable,
+  // el campo queda vacio y la verificacion nunca se cumple.
+  return { token, phoneNumberId, verifyToken };
 }
 
 export function getMercadoPagoToken(): string | undefined {

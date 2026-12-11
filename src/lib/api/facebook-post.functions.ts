@@ -7,6 +7,7 @@ import { getOAuthAccount } from "@/server/auth/users";
 import { getFreshOAuthAccount } from "@/server/auth/token-refresh";
 import { ensurePublicMediaUrl } from "@/server/publish/host-media";
 import { listHubChannels } from "@/server/red/channels";
+import { fetchEgreso } from "@/server/security/egress";
 
 const BOT_AGENTS = [
   "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
@@ -29,37 +30,30 @@ function pageKey(name: string): string {
 
 async function resolveUrl(url: string): Promise<string> {
   for (const agent of BOT_AGENTS) {
-    try {
-      const res = await fetch(url, {
-        redirect: "follow",
-        headers: { "User-Agent": agent, Accept: "text/html" },
-      });
-      return res.url;
-    } catch {
-      /* siguiente agente */
-    }
+    // [CENTINELA FASE 2 — SSRF, 2026-12-10] Resolver el link
+    // tambien pasa por la politica unica de egreso: el enlace lo
+    // escribe el usuario y sus redirecciones se validan una a una.
+    const r = await fetchEgreso(url, {
+      headers: { "User-Agent": agent, Accept: "text/html" },
+    });
+    if (r.ok) return r.finalUrl;
   }
   return url;
 }
 
 async function scrapeOg(url: string) {
   for (const agent of BOT_AGENTS) {
-    try {
-      const res = await fetch(url, {
-        redirect: "follow",
-        headers: { "User-Agent": agent, Accept: "text/html" },
-      });
-      if (!res.ok) continue;
-      const html = await res.text();
-      const og = parseOgTagsFromHtml(html);
-      const caption = pickCaption(og);
-      const image = og.image && !og.image.includes("hsts-pixel") ? og.image : "";
-      const video = og.video?.startsWith("http") ? og.video : "";
-      if (caption && !isLoginWallText(caption, og.title)) {
-        return { caption, imageUrl: image, videoUrl: video, title: og.title };
-      }
-    } catch {
-      /* siguiente */
+    const r = await fetchEgreso(url, {
+      headers: { "User-Agent": agent, Accept: "text/html" },
+    });
+    if (!r.ok) continue;
+    const html = r.buffer.toString("utf-8");
+    const og = parseOgTagsFromHtml(html);
+    const caption = pickCaption(og);
+    const image = og.image && !og.image.includes("hsts-pixel") ? og.image : "";
+    const video = og.video?.startsWith("http") ? og.video : "";
+    if (caption && !isLoginWallText(caption, og.title)) {
+      return { caption, imageUrl: image, videoUrl: video, title: og.title };
     }
   }
   return null;

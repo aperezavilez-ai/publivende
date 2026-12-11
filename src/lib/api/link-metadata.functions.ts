@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { parseOgTagsFromHtml, type ParsedOgTags } from "@/services/import/parseOgTags";
+import { fetchEgreso } from "@/server/security/egress";
 
 const BOT_AGENTS = [
   "facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)",
@@ -25,35 +26,30 @@ export const scrapeLinkOgTags = createServerFn({ method: "POST" })
     let mejor: { og: ParsedOgTags; finalUrl: string; htmlLength: number } | null = null;
 
     for (const agent of BOT_AGENTS) {
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 12_000);
-        const res = await fetch(data.url, {
-          redirect: "follow",
-          signal: controller.signal,
-          headers: {
-            "User-Agent": agent,
-            Accept: "text/html,application/xhtml+xml",
-            "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
-          },
-        });
-        clearTimeout(timeout);
+      // [CENTINELA FASE 2 — SSRF, 2026-12-10] El raspado del link
+      // pasa por la politica unica de egreso: la URL la escribe el
+      // usuario y no puede apuntar a direcciones internas.
+      const r = await fetchEgreso(data.url, {
+        headers: {
+          "User-Agent": agent,
+          Accept: "text/html,application/xhtml+xml",
+          "Accept-Language": "es-MX,es;q=0.9,en;q=0.8",
+        },
+        timeoutMs: 12_000,
+      });
 
-        if (!res.ok) {
-          lastError = `HTTP ${res.status}`;
-          continue;
-        }
+      if (!r.ok) {
+        lastError = r.motivo;
+        continue;
+      }
 
-        const html = await res.text();
-        const og = parseOgTagsFromHtml(html);
-        if (og.image || og.video) {
-          return { ok: true as const, finalUrl: res.url, og, htmlLength: html.length };
-        }
-        if (!mejor || puntajeOg(og) > puntajeOg(mejor.og)) {
-          mejor = { og, finalUrl: res.url, htmlLength: html.length };
-        }
-      } catch (err) {
-        lastError = err instanceof Error ? err.message : "Error de red";
+      const html = r.buffer.toString("utf-8");
+      const og = parseOgTagsFromHtml(html);
+      if (og.image || og.video) {
+        return { ok: true as const, finalUrl: r.finalUrl, og, htmlLength: html.length };
+      }
+      if (!mejor || puntajeOg(og) > puntajeOg(mejor.og)) {
+        mejor = { og, finalUrl: r.finalUrl, htmlLength: html.length };
       }
     }
 

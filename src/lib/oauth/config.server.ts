@@ -1,4 +1,5 @@
 import process from "node:process";
+import { randomBytes } from "node:crypto";
 
 import { providerForRed as providerForRedShared, type OAuthProvider } from "./providers";
 import { resolveAppBaseUrl } from "@/lib/app-url";
@@ -11,8 +12,24 @@ export function getAppBaseUrl(): string {
   return resolveAppBaseUrl();
 }
 
+let secretoEfimero: string | null = null;
+
 export function getOAuthStateSecret(): string {
-  return process.env.OAUTH_STATE_SECRET ?? process.env.META_APP_SECRET ?? "dev-oauth-secret-change-me";
+  const secret = process.env.OAUTH_STATE_SECRET ?? process.env.META_APP_SECRET;
+  if (secret) return secret;
+  // [CENTINELA FASE 3 — 2026-12-10] Fuera el respaldo conocido
+  // que vivia aqui: el state de OAuth se firma con esta llave
+  // y un valor publico lo volvia falsificable. En
+  // produccion la ausencia es un error declarado; fuera de
+  // produccion se firma con una llave efimera por proceso (los
+  // states no sobreviven un reinicio, y es solo local).
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("OAUTH_STATE_SECRET (o META_APP_SECRET) no configurado");
+  }
+  if (!secretoEfimero) {
+    secretoEfimero = randomBytes(32).toString("hex");
+  }
+  return secretoEfimero;
 }
 
 export function getMetaScopesForRed(red: Red): string[] {

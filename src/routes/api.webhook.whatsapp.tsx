@@ -13,9 +13,12 @@ export const Route = createFileRoute("/api/webhook/whatsapp")({
         const mode = url.searchParams.get("hub.mode");
         const token = url.searchParams.get("hub.verify_token");
         const challenge = url.searchParams.get("hub.challenge");
-        const verifyToken = cfg?.verifyToken ?? process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN ?? "publivende_verify";
+        // [CENTINELA FASE 3 — 2026-12-10] Sin valor por defecto:
+        // si WHATSAPP_WEBHOOK_VERIFY_TOKEN no esta configurado,
+        // la verificacion NUNCA se cumple (falla cerrada).
+        const verifyToken = cfg?.verifyToken ?? process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN;
 
-        if (mode === "subscribe" && token === verifyToken) {
+        if (mode === "subscribe" && verifyToken && token === verifyToken) {
           return new Response(challenge ?? "", { status: 200 });
         }
         return new Response("Forbidden", { status: 403 });

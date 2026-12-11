@@ -6,6 +6,7 @@ import {
   autoConnectInstagramFromFacebook,
   type OAuthConnectPublicResult,
 } from "@/lib/api/oauth.functions";
+import { getSessionToken } from "@/lib/production/session";
 
 // [VENTANA EMERGENTE — 2026-11-26] La autorización de Meta/Google/TikTok ya
 // NO reemplaza a Publivende: antes se hacía window.location.href y el
@@ -28,7 +29,9 @@ export async function connectSocialNetwork(
   // 1. Si es Instagram y Facebook ya está conectado, vinculamos de inmediato usando la Fan Page
   if (red === "instagram") {
     try {
-      const autoRes = await autoConnectInstagramFromFacebook({ data: { userId } });
+      const autoRes = await autoConnectInstagramFromFacebook({
+        data: { userId, token: getSessionToken() ?? undefined },
+      });
       if (autoRes.ok && autoRes.account) {
         popup?.close();
         const db = loadDB();

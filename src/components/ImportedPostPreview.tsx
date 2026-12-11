@@ -5,6 +5,7 @@ import type { SourcePlatform } from "@/services/import/detectPlatform";
 import { RED_COLORS, RED_LABELS } from "@/lib/redes";
 import { sanitizeMediaUrl, needsMediaProxy } from "@/services/import/mediaUrl";
 import { proxyExternalMedia } from "@/lib/api/media-proxy.functions";
+import { getSessionToken } from "@/lib/production/session";
 
 const PLATFORM_ICONS = {
   facebook: Facebook,
@@ -74,7 +75,9 @@ export function ImportedPostPreview({
     if (!retryingProxy && displayUrl && displayUrl.startsWith("http")) {
       setRetryingProxy(true);
       try {
-        const res = await proxyExternalMedia({ data: { url: displayUrl } });
+        const res = await proxyExternalMedia({
+          data: { url: displayUrl, token: getSessionToken() ?? undefined },
+        });
         if (res.ok && res.dataUrl) {
           setDisplayUrl(res.dataUrl);
           return;

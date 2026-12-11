@@ -63,10 +63,22 @@ export const buildOAuthStartUrl = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const provider = providerForRed(data.red);
     if (!provider) return { ok: false as const, error: "Red no soportada" };
+    // [CENTINELA FASE 2 — IDOR, 2026-12-10] TODA ruta exige sesion
+    // valida y que la sesion sea del MISMO usuario que el cuerpo
+    // declara: antes solo purpose=hub se afirmaba, y cualquiera
+    // podia acunar un state firmado para el userId de otro y
+    // conectarle SUS redes a la cuenta de la victima.
+    const session = data.token ? await verifySessionToken(data.token) : null;
+    if (!session || session.userId !== data.userId) {
+      return {
+        ok: false as const,
+        error: "Sesión inválida: inicia sesión de nuevo para conectar tus redes",
+        provider,
+      };
+    }
     if (data.purpose === "hub") {
-      const session = data.token ? await verifySessionToken(data.token) : null;
-      const admin = session ? await findUserById(session.userId) : null;
-      if (!session || session.userId !== data.userId || !admin?.isAdmin) {
+      const admin = await findUserById(session.userId);
+      if (!admin?.isAdmin) {
         return { ok: false as const, error: "Solo el administrador puede conectar cuentas oficiales", provider };
       }
     }
@@ -653,8 +665,14 @@ export const completeMetaPageSelection = createServerFn({ method: "POST" })
  * sin necesidad de abrir ningún popup ni pedir login adicional.
  */
 export const autoConnectInstagramFromFacebook = createServerFn({ method: "POST" })
-  .inputValidator(z.object({ userId: z.string().min(1) }))
+  .inputValidator(z.object({ userId: z.string().min(1), token: z.string().optional() }))
   .handler(async ({ data }) => {
+    // [CENTINELA FASE 2 — IDOR, 2026-12-10] Misma afirmacion que
+    // buildOAuthStartUrl: sesion valida y del mismo usuario.
+    const session = data.token ? await verifySessionToken(data.token) : null;
+    if (!session || session.userId !== data.userId) {
+      return { ok: false as const, error: "Sesión inválida: inicia sesión de nuevo para conectar tus redes" };
+    }
     const fresh = await getFreshOAuthAccount(data.userId, "facebook");
     const fbAcc = fresh ?? (await getOAuthAccount(data.userId, "facebook"));
     if (!fbAcc?.accessToken) {
